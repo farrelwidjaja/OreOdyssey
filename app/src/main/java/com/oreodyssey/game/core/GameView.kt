@@ -14,6 +14,8 @@ import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import com.oreodyssey.game.combat.LootTable
+import com.oreodyssey.game.data.CloudSavePayload
 import com.oreodyssey.game.data.Profile
 import com.oreodyssey.game.entities.Arrow
 import com.oreodyssey.game.entities.Inventory
@@ -25,8 +27,11 @@ import com.oreodyssey.game.audio.SoundManager
 import com.oreodyssey.game.quest.Progress
 import com.oreodyssey.game.quest.ProgressHud
 import com.oreodyssey.game.ui.CharacterRenderer
+import com.oreodyssey.game.ui.SpritePool
 import com.oreodyssey.game.ui.TileRenderer
+import com.oreodyssey.game.world.Biome
 import com.oreodyssey.game.world.Camera
+import com.oreodyssey.game.world.Chunk
 import com.oreodyssey.game.world.TILE_SIZE
 import com.oreodyssey.game.world.Tiles
 import com.oreodyssey.game.world.WorldMap
@@ -106,16 +111,37 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
     val nearbyMonsterNames: List<String> get() = synchronized(lock) {
         monsters
             .filter { kotlin.math.abs(it.centerX - player.centerX) < TILE_SIZE * 12 }
-            .map {
-                when (it.type) {
-                    MonsterType.SLIME -> "Slime"
-                    MonsterType.ZOMBIE -> "Zombie"
-                    MonsterType.SKELETON -> "Skeleton"
-                    MonsterType.BAT -> "Kelelawar"
-                }
-            }
+            .map { it.type.displayName }
             .distinct()
             .take(4)
+    }
+
+    val currentBiome: String get() = synchronized(lock) {
+        val ptx = (player.centerX / TILE_SIZE).toInt().coerceIn(0, world.width - 1)
+        when (world.biome[ptx]) {
+            Biome.DESERT -> "Gurun Pasir (Desert)"
+            Biome.TUNDRA -> "Tundra Salju (Tundra)"
+            Biome.FOREST -> "Hutan Hijau (Forest)"
+        }
+    }
+
+    val currentEquippedItemName: String get() = synchronized(lock) {
+        val sel = inventory.selectedId()
+        if (sel == 0) "Tangan Kosong" else Items.info(sel).name
+    }
+
+    val currentSurroundingEvent: String get() = synchronized(lock) {
+        val monstersNear = monsters.filter { kotlin.math.abs(it.centerX - player.centerX) < TILE_SIZE * 8 }
+        val hpPct = player.health * 100 / player.maxHealth
+        val depth = playerDepth
+        when {
+            hpPct <= 25 -> "Kritis! HP sangat rendah"
+            monstersNear.size >= 2 -> "Dikepung oleh ${monstersNear.size} monster"
+            monstersNear.size == 1 -> "Berhadapan dengan ${monstersNear.first().type.name}"
+            depth > 35 -> "Menjelajah di kedalaman gua ekstrem"
+            !isDaytime && depth <= 5 -> "Bertahan dari dinginnya malam di permukaan"
+            else -> "Eksplorasi dan menambang dengan aman"
+        }
     }
     // ─────────────────────────────────────────────────────────────────────
 
@@ -148,7 +174,7 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
     @Volatile private var leftHeld = false
     @Volatile private var rightHeld = false
     @Volatile private var wantJump = false
-    private val taps = ConcurrentLinkedQueue<FloatArray>()
+    private val taps = ConcurrentLinkedQueue<SpritePool.TapPoint>()
 
     // Peta: 1 piksel bitmap = 1 tile. Diperbarui per tile, bukan digambar ulang tiap frame.
     private val mapBmp: Bitmap = Bitmap.createBitmap(world.width, world.height, Bitmap.Config.ARGB_8888)
@@ -188,16 +214,33 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
 
     private fun setState(s: GameState) { state = s; notifyState() }
 
+    private fun clearArrows() {
+        for (i in arrows.indices) {
+            Arrow.recycle(arrows[i])
+        }
+        arrows.clear()
+    }
+
+    private fun clearTaps() {
+        while (true) {
+            val t = taps.poll() ?: break
+            SpritePool.TapPoint.recycle(t)
+        }
+    }
+
     fun startGame(loadSave: Boolean) {
         synchronized(lock) {
             var loaded = false
             val f = saveFile
             if (loadSave && f != null && f.exists()) loaded = loadFrom(f)
             if (!loaded) newWorld()
-            else { monsters.clear(); arrows.clear(); taps.clear(); rebuildMap() }
+            else { monsters.clear(); clearArrows(); clearTaps(); rebuildMap() }
             reveal()
             started = true
             state = GameState.PLAYING
+            val ptx = (player.centerX / TILE_SIZE).toInt()
+            val pty = (player.centerY / TILE_SIZE).toInt()
+            SoundManager.updateBgmForDepth((pty - world.surfaceY(ptx)).coerceAtLeast(0))
         }
         notifyState(); notifyHud(); notifyInv()
         notifyProgress(listOf(synchronized(lock) { progress.currentMessage() }))
@@ -205,10 +248,11 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
 
     fun respawn() {
         synchronized(lock) {
-            monsters.clear(); arrows.clear()
+            monsters.clear(); clearArrows()
             player.respawn(world)
             invuln = 1.5f
             state = GameState.PLAYING
+            SoundManager.updateBgmForDepth(0)
         }
         notifyState(); notifyHud()
     }
@@ -217,6 +261,23 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
         if (state == GameState.PLAYING || state == GameState.BAG || state == GameState.MAP) setState(GameState.PAUSE)
     }
     fun resumeGame() { if (state == GameState.PAUSE) setState(GameState.PLAYING) }
+
+    fun applyCloudSave(payload: CloudSavePayload) {
+        synchronized(lock) {
+            profile = payload.profile
+            for (i in 0 until Inventory.SIZE) {
+                if (i < payload.invIds.size) {
+                    inventory.ids[i] = payload.invIds[i]
+                    inventory.counts[i] = payload.invCounts[i]
+                }
+            }
+            inventory.selected = payload.invSelected.coerceIn(0, Inventory.HOTBAR - 1)
+            if (payload.playerHealth > 0) {
+                player.health = payload.playerHealth.coerceAtMost(player.maxHealth)
+            }
+        }
+        notifyState(); notifyHud(); notifyInv()
+    }
     fun toggleBag() {
         if (state == GameState.PLAYING) setState(GameState.BAG)
         else if (state == GameState.BAG) setState(GameState.PLAYING)
@@ -300,7 +361,7 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
     private fun newWorld() {
         world.generate(System.nanoTime())
         inventory.clear()
-        taps.clear(); monsters.clear(); arrows.clear()
+        clearTaps(); monsters.clear(); clearArrows()
         dayTime = DAY_LEN * 0.05f
         invuln = 0f; spawnTimer = 0f; saveTimer = 0f
         progress.reset()
@@ -329,6 +390,13 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
         Tiles.IRON -> 0xFFE8C8B0.toInt()
         Tiles.GOLD -> 0xFFFFD700.toInt()
         Tiles.DIAMOND -> 0xFF26E0F0.toInt()
+        Tiles.SAND -> 0xFFE0C870.toInt()
+        Tiles.SNOW, Tiles.ICE -> 0xFFD8F0F8.toInt()
+        Tiles.WATER -> 0xFF1976D2.toInt()
+        Tiles.LAVA -> 0xFFFF3D00.toInt()
+        Tiles.CRYSTAL -> 0xFFAB47BC.toInt()
+        Tiles.MOSS_STONE -> 0xFF4E7D53.toInt()
+        Tiles.MUSHROOM -> 0xFFE53935.toInt()
         else -> FOG
     }
 
@@ -440,7 +508,7 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
     fun update(dt: Float) { synchronized(lock) { step(dt) } }
 
     private fun step(dt: Float) {
-        if (state != GameState.PLAYING) { taps.clear(); return }
+        if (state != GameState.PLAYING) { clearTaps(); return }
         dayTime = (dayTime + dt) % DAY_LEN
         invuln -= dt; attackCd -= dt; bowCd -= dt
         processTaps()
@@ -449,10 +517,32 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
         player.update(dt, world, dir, wantJump)
         reveal()
 
+        // Cek bahaya lingkungan (kaktus, lava, air)
+        val minTx = (player.x / TILE_SIZE).toInt()
+        val maxTx = ((player.x + player.width) / TILE_SIZE).toInt()
+        val minTy = (player.y / TILE_SIZE).toInt()
+        val maxTy = ((player.y + player.height) / TILE_SIZE).toInt()
+        for (ty in minTy..maxTy) {
+            for (tx in minTx..maxTx) {
+                if (tx in 0 until world.width && ty in 0 until world.height &&
+                    player.overlapsTile(tx, ty) && world.isDamaging(tx, ty)) {
+                    val tile = world.get(tx, ty)
+                    val hazardDmg = when (tile) {
+                        Tiles.LAVA -> 25
+                        Tiles.CACTUS -> 8
+                        else -> 4
+                    }
+                    hurtPlayer(hazardDmg)
+                }
+            }
+        }
+
         val light = daylight()
         val night = light < 0.4f
         val ptx = (player.centerX / TILE_SIZE).toInt()
         val pty = (player.centerY / TILE_SIZE).toInt()
+        val currentDepth = (pty - world.surfaceY(ptx)).coerceAtLeast(0)
+        SoundManager.updateBgmForDepth(currentDepth)
 
         // Monster
         for (i in monsters.indices) {
@@ -475,19 +565,40 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
             var dead = a.life <= 0f
             if (!dead && world.isSolid(floor(a.x / TILE_SIZE).toInt(), floor(a.y / TILE_SIZE).toInt())) dead = true
             if (!dead) for (m in monsters) {
-                if (a.x >= m.x && a.x <= m.x + m.width && a.y >= m.y && a.y <= m.y + m.height) {
-                    m.hurt(22, if (a.vx > 0f) 1 else -1); dead = true; break
+                if (m.containsPoint(a.x, a.y, 4f)) {
+                    m.hurt(22, if (a.vx > 0f) 1 else -1)
+                    SpritePool.emitDamage(m.centerX, m.y - 12f, "-22", 0xFF80D8FF.toInt())
+                    dead = true; break
                 }
             }
-            if (dead) arrows.removeAt(i)
+            if (dead) {
+                Arrow.recycle(arrows.removeAt(i))
+            }
         }
 
-        // Monster mati -> loot
+        // Partikel debu galian & angka damage melayang
+        SpritePool.updateParticles(dt)
+        SpritePool.updateDamageTexts(dt)
+
+        // Monster mati -> efek partikel kekalahan & loot
         var killed = false
         for (i in monsters.indices.reversed()) {
-            if (monsters[i].hp <= 0) {
-                dropLoot(monsters[i])
-                collectProgress(progress.onKill(monsters[i].type))
+            val m = monsters[i]
+            if (m.hp <= 0) {
+                val deathColor = when (m.type) {
+                    MonsterType.SLIME -> 0xFF8BE594.toInt()
+                    MonsterType.ZOMBIE -> 0xFF6FAF5A.toInt()
+                    MonsterType.SKELETON -> 0xFFE8E8E0.toInt()
+                    MonsterType.BAT -> 0xFF9C27B0.toInt()
+                    MonsterType.SPIDER -> 0xFFE53935.toInt()
+                    MonsterType.GOLEM -> 0xFF9E9E9E.toInt()
+                }
+                SpritePool.emitDust(m.centerX, m.centerY, deathColor, 10)
+                LootTable.dropRewards(m, inventory) { earned ->
+                    profile.coins += earned
+                    notifyHud()
+                }
+                collectProgress(progress.onKill(m.type))
                 monsters.removeAt(i)
                 killed = true
                 SoundManager.play(SoundManager.SFX_MONSTER_DIE)
@@ -536,19 +647,22 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
                 ty = pty + rnd.nextInt(-8, 9)
                 if (ty <= world.surfaceY(tx) + 8 || ty !in 2 until world.height - 2) continue
                 if (world.get(tx, ty) != Tiles.AIR || world.get(tx, ty - 1) != Tiles.AIR || !world.isSolid(tx, ty + 1)) continue
-                type = when (rnd.nextInt(10)) {
-                    in 0..3 -> MonsterType.SKELETON
-                    in 4..6 -> MonsterType.BAT
-                    in 7..8 -> MonsterType.SLIME
+                val depth = ty - world.surfaceY(tx)
+                type = when {
+                    depth > 35 && rnd.nextInt(10) < 3 -> MonsterType.GOLEM
+                    rnd.nextInt(10) in 0..2 -> MonsterType.SPIDER
+                    rnd.nextInt(10) in 3..5 -> MonsterType.SKELETON
+                    rnd.nextInt(10) in 6..7 -> MonsterType.BAT
                     else -> MonsterType.ZOMBIE
                 }
             } else {
                 ty = world.surfaceY(tx) - 1
                 type = if (!night) MonsterType.SLIME else when (rnd.nextInt(10)) {
-                    in 0..4 -> MonsterType.ZOMBIE
-                    in 5..6 -> MonsterType.SLIME
-                    in 7..8 -> MonsterType.BAT
-                    else -> MonsterType.SKELETON
+                    in 0..3 -> MonsterType.ZOMBIE
+                    in 4..5 -> MonsterType.SPIDER
+                    in 6..7 -> MonsterType.SLIME
+                    in 8..9 -> MonsterType.SKELETON
+                    else -> MonsterType.BAT
                 }
             }
             monsters.add(Monster(type, tx * TILE_SIZE + 4f, (ty + 1) * TILE_SIZE - type.h - 1f))
@@ -557,31 +671,6 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
     }
 
     private fun chance(p: Float) = rnd.nextFloat() < p
-
-    /** Loot monster: item langka punya peluang kecil. */
-    private fun dropLoot(m: Monster) {
-        when (m.type) {
-            MonsterType.SLIME -> {
-                if (chance(0.6f)) inventory.add(Items.GEL, 1 + rnd.nextInt(2))
-                if (chance(0.03f)) inventory.add(Items.GOLD_ORE)
-            }
-            MonsterType.ZOMBIE -> {
-                if (chance(0.4f)) inventory.add(Items.COAL)
-                if (chance(0.08f)) inventory.add(Items.IRON_ORE)
-                if (chance(0.02f)) inventory.add(Items.GOLD_ORE)
-            }
-            MonsterType.SKELETON -> {
-                if (chance(0.5f)) inventory.add(Items.ARROW, 1 + rnd.nextInt(3))
-                if (chance(0.1f)) inventory.add(Items.IRON_ORE)
-                if (chance(0.03f)) inventory.add(Items.GOLD_ORE)
-                if (chance(0.005f)) inventory.add(Items.DIAMOND)
-            }
-            MonsterType.BAT -> {
-                if (chance(0.3f)) inventory.add(Items.COAL)
-                if (chance(0.01f)) inventory.add(Items.DIAMOND)
-            }
-        }
-    }
 
     /** Perisai terbaik yang ada di tas / hotbar dipakai otomatis. */
     private fun bestShield(): Int {
@@ -598,9 +687,11 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
         if (invuln > 0f) return
         invuln = 0.8f
         val red = Items.info(bestShield()).shield
-        player.health -= max(1, dmg * (100 - red) / 100)
+        val finalDmg = max(1, dmg * (100 - red) / 100)
+        player.health -= finalDmg
         player.vy = -450f
         player.onGround = false
+        SpritePool.emitDamage(player.centerX, player.y - 12f, "-$finalDmg", 0xFFFF1744.toInt())
         SoundManager.play(SoundManager.SFX_HURT)
     }
 
@@ -610,7 +701,7 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
         val sy = player.y + 30f
         val dx = wx - player.centerX; val dy = wy - sy
         val d = max(1f, hypot(dx, dy))
-        arrows.add(Arrow(player.centerX, sy, dx / d * ARROW_SPEED, dy / d * ARROW_SPEED))
+        arrows.add(Arrow.obtain(player.centerX, sy, dx / d * ARROW_SPEED, dy / d * ARROW_SPEED))
         player.facing = if (dx >= 0f) 1 else -1
         bowCd = 0.4f
         SoundManager.play(SoundManager.SFX_ARROW)
@@ -622,8 +713,9 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
         while (true) {
             val t = taps.poll() ?: break
             // Layar -> dunia: tambah offset kamera
-            val wx = t[0] + camera.x
-            val wy = t[1] + camera.y
+            val wx = t.x + camera.x
+            val wy = t.y + camera.y
+            SpritePool.TapPoint.recycle(t)
             val selId = inventory.selectedId()
             val info = Items.info(selId)
 
@@ -643,9 +735,11 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
             // 3) Tap monster = serang (damage dari pedang yang dipegang, tangan kosong = 5)
             var hit = false
             for (m in monsters) {
-                if (wx >= m.x - 16f && wx <= m.x + m.width + 16f && wy >= m.y - 16f && wy <= m.y + m.height + 16f) {
+                if (m.containsPoint(wx, wy)) {
                     if (attackCd <= 0f) {
-                        m.hurt(if (info.damage > 0) info.damage else 5, if (m.centerX > player.centerX) 1 else -1)
+                        val dmg = if (info.damage > 0) info.damage else 5
+                        m.hurt(dmg, if (m.centerX > player.centerX) 1 else -1)
+                        SpritePool.emitDamage(m.centerX, m.y - 12f, "-$dmg", 0xFFFFD54F.toInt())
                         attackCd = 0.25f
                         SoundManager.play(SoundManager.SFX_SWING)
                     }
@@ -664,9 +758,38 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
                 val drop = when (cur) {
                     Tiles.GRASS -> Tiles.DIRT
                     Tiles.LEAVES -> if (chance(0.08f)) Items.APPLE else 0
+                    Tiles.LAVA -> 0
                     else -> cur
                 }
                 if (drop != 0) { inventory.add(drop); SoundManager.play(SoundManager.SFX_PICKUP) }
+                val oreCoin = when (cur.toInt()) {
+                    Tiles.COPPER -> 1
+                    Tiles.IRON -> 2
+                    Tiles.GOLD -> 5
+                    Tiles.DIAMOND -> 10
+                    Tiles.CRYSTAL -> 8
+                    else -> 0
+                }
+                if (oreCoin > 0) {
+                    profile.coins += oreCoin
+                    notifyHud()
+                }
+                val dustColor = when (cur.toInt()) {
+                    Tiles.GRASS, Tiles.DIRT -> 0xFF8B5A2B.toInt()
+                    Tiles.STONE, Tiles.COAL, Tiles.IRON -> 0xFF808080.toInt()
+                    Tiles.COPPER -> 0xFFD2691E.toInt()
+                    Tiles.GOLD -> 0xFFFFD700.toInt()
+                    Tiles.DIAMOND -> 0xFF00E5FF.toInt()
+                    Tiles.CRYSTAL -> 0xFFBA68C8.toInt()
+                    Tiles.LAVA -> 0xFFFF3D00.toInt()
+                    Tiles.MOSS_STONE -> 0xFF4E7D53.toInt()
+                    Tiles.WOOD, Tiles.PLANK -> 0xFF7A5230.toInt()
+                    Tiles.LEAVES -> 0xFF2E7D32.toInt()
+                    Tiles.SAND -> 0xFFE0C068.toInt()
+                    Tiles.SNOW, Tiles.ICE -> 0xFFE0F7FA.toInt()
+                    else -> 0xFF808080.toInt()
+                }
+                SpritePool.emitDust(tx * TILE_SIZE + TILE_SIZE / 2f, ty * TILE_SIZE + TILE_SIZE / 2f, dustColor, 5)
                 world.set(tx, ty, Tiles.AIR); refreshPixel(tx, ty)
                 SoundManager.play(SoundManager.SFX_MINE)
                 collectProgress(progress.onMine(cur))
@@ -731,11 +854,17 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
         paint.color = if (isSun) 0xFFFFE066.toInt() else 0xFFEFEFF5.toInt()
         canvas.drawCircle(vw * q, vh * 0.55f - sin(q * 3.1415927f) * vh * 0.45f, if (isSun) 55f else 40f, paint)
 
-        // Viewport culling: hanya iterasi tile yang terlihat kamera
+        // Viewport culling & chunk loading: minta chunk yang terlihat di kamera + buffer margin
         val startX = max(0, floor(camera.x / TILE_SIZE).toInt())
         val endX = min(world.width - 1, floor((camera.x + vw) / TILE_SIZE).toInt())
         val startY = max(0, floor(camera.y / TILE_SIZE).toInt())
         val endY = min(world.height - 1, floor((camera.y + vh) / TILE_SIZE).toInt())
+
+        val minCx = (startX / Chunk.SIZE - 1).coerceAtLeast(0)
+        val maxCx = (endX / Chunk.SIZE + 1).coerceAtMost(world.chunkCols - 1)
+        val minCy = (startY / Chunk.SIZE - 1).coerceAtLeast(0)
+        val maxCy = (endY / Chunk.SIZE + 1).coerceAtMost(world.chunkRows - 1)
+        world.requestChunks(minCx, maxCx, minCy, maxCy)
 
         canvas.save()
         canvas.translate(-camera.x, -camera.y)
@@ -753,6 +882,20 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
             val a = arrows[i]
             paint.color = 0xFFEEEEEE.toInt()
             canvas.drawLine(a.x - a.vx * 0.03f, a.y - a.vy * 0.03f, a.x, a.y, paint)
+        }
+        for (p in SpritePool.particles) {
+            if (p.active) {
+                paint.color = p.color
+                canvas.drawRect(p.x, p.y, p.x + p.size, p.y + p.size, paint)
+            }
+        }
+        for (d in SpritePool.damageTexts) {
+            if (d.active) {
+                textPaint.color = d.color
+                textPaint.textSize = 14f * density
+                textPaint.alpha = ((d.life / 0.65f).coerceIn(0f, 1f) * 255).toInt()
+                canvas.drawText(d.text, d.x, d.y, textPaint)
+            }
         }
         if (invuln <= 0f || (invuln * 10f).toInt() % 2 == 0) drawPlayer(canvas)
         canvas.restore()
@@ -825,9 +968,8 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
 
     // Tekstur tile: pakai sprite sheet jika tersedia, fallback ke rect primitif
     private fun drawTile(c: Canvas, t: Int, l: Float, tp: Float, tx: Int, ty: Int) {
-        // Coba render pakai spritesheet Kenney
-        if (TileRenderer.isReady) {
-            TileRenderer.drawTile(c, t, l, tp)
+        // Coba render pakai spritesheet Kenney jika didukung
+        if (TileRenderer.isReady && TileRenderer.drawTile(c, t, l, tp)) {
             return
         }
         // Fallback: rect primitif (zero-allocation)
@@ -876,6 +1018,44 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
                 rect(c, 0xFF8F6428, l + 32f, tp, 4f, 20f)
                 rect(c, 0xFF5A3F1A, l + 6f, tp + 8f, 4f, 4f)
                 rect(c, 0xFF5A3F1A, l + 54f, tp + 8f, 4f, 4f)
+            }
+            Tiles.SAND -> rect(c, 0xFFE0C870, l, tp, s, s)
+            Tiles.SNOW -> rect(c, 0xFFF0F4F8, l, tp, s, s)
+            Tiles.ICE -> {
+                rect(c, 0xFFB0E0E6, l, tp, s, s)
+                rect(c, 0xFFE0FFFF, l + 4f + a, tp + 4f + b, 12f, 8f)
+            }
+            Tiles.WATER -> rect(c, 0xFF1976D2, l, tp, s, s)
+            Tiles.CACTUS -> {
+                rect(c, 0xFF2E7D32, l + 12f, tp, 40f, s)
+                rect(c, 0xFF1B5E20, l + 2f, tp + 16f, 10f, 12f)
+                rect(c, 0xFF1B5E20, l + 52f, tp + 24f, 10f, 12f)
+            }
+            Tiles.MUSHROOM -> {
+                rect(c, 0xFFD7CCC8, l + 26f, tp + 32f, 12f, 32f)
+                rect(c, 0xFFD32F2F, l + 14f, tp + 12f, 36f, 22f)
+                rect(c, 0xFFFFFFFF, l + 20f, tp + 16f, 6f, 6f)
+                rect(c, 0xFFFFFFFF, l + 38f, tp + 20f, 6f, 6f)
+            }
+            Tiles.CHEST -> {
+                rect(c, 0xFF795548, l + 8f, tp + 16f, 48f, 48f)
+                rect(c, 0xFFFFD700, l + 28f, tp + 32f, 8f, 12f)
+            }
+            Tiles.LAVA -> {
+                rect(c, 0xFFFF3D00, l, tp, s, s)
+                rect(c, 0xFFFF9100, l + 6f + a, tp + 8f + b, 18f, 14f)
+                rect(c, 0xFFFFEA00, l + 28f - a, tp + 28f - b, 14f, 10f)
+            }
+            Tiles.CRYSTAL -> {
+                rect(c, 0xFF4A148C, l, tp, s, s)
+                rect(c, 0xFFBA68C8, l + 10f + a, tp + 10f + b, 16f, 20f)
+                rect(c, 0xFF00E5FF, l + 30f - a, tp + 24f - b, 12f, 16f)
+                rect(c, 0xFFEDE7F6, l + 14f + a, tp + 14f + b, 6f, 8f)
+            }
+            Tiles.MOSS_STONE -> {
+                rect(c, 0xFF616161, l, tp, s, s)
+                rect(c, 0xFF2E7D32, l + 6f + a, tp + 6f + b, 18f, 12f)
+                rect(c, 0xFF388E3C, l + 32f - a, tp + 32f - b, 16f, 12f)
             }
         }
     }
@@ -930,10 +1110,34 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
                 rect(c, 0xFFFF1744, x + 12f, y + 10f, 4f, 4f)
                 rect(c, 0xFFFF1744, x + w - 16f, y + 10f, 4f, 4f)
             }
+            MonsterType.SPIDER -> {
+                paint.color = 0xFF212121.toInt()
+                tmpRect.set(x + 6f, y + 6f, x + w - 6f, y + m.height)
+                c.drawRoundRect(tmpRect, 10f, 10f, paint)
+                rect(c, 0xFFFF1744, if (f > 0) x + w - 14f else x + 6f, y + 10f, 4f, 4f)
+                rect(c, 0xFFFF1744, if (f > 0) x + w - 8f else x + 12f, y + 10f, 4f, 4f)
+                rect(c, 0xFF424242, x - 4f, y + 14f, 6f, 16f)
+                rect(c, 0xFF424242, x + w - 2f, y + 14f, 6f, 16f)
+            }
+            MonsterType.GOLEM -> {
+                rect(c, 0xFF546E7A, x + 4f, y + 20f, w - 8f, 42f)
+                rect(c, 0xFF78909C, x + 8f, y, w - 16f, 22f)
+                rect(c, 0xFFFFD54F, if (f > 0) x + w - 18f else x + 10f, y + 8f, 6f, 6f)
+                rect(c, 0xFF455A64, if (f > 0) x + w - 6f else x - 12f, y + 24f, 16f, 36f)
+                rect(c, 0xFF37474F, x + 6f, y + 62f, 16f, 30f)
+                rect(c, 0xFF37474F, x + w - 22f, y + 62f, 16f, 30f)
+            }
         }
         if (m.hp < m.type.hp) {
-            rect(c, 0xFF550000, x, y - 10f, w, 5f)
-            rect(c, 0xFFE53935, x, y - 10f, w * m.hp.coerceAtLeast(0) / m.type.hp.toFloat(), 5f)
+            val barW = w
+            val barH = 5f
+            val barX = x
+            val barY = y - 10f
+            rect(c, 0xFF000000, barX - 1f, barY - 1f, barW + 2f, barH + 2f)
+            rect(c, 0xFF550000, barX, barY, barW, barH)
+            val pct = (m.hp.toFloat() / m.type.hp).coerceIn(0f, 1f)
+            val hpColor = if (pct > 0.4f) 0xFF4CAF50 else 0xFFE53935
+            rect(c, hpColor, barX, barY, barW * pct, barH)
         }
     }
 
@@ -989,7 +1193,7 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
             val i = e.actionIndex
             val x = e.getX(i); val y = e.getY(i)
             if (state == GameState.PLAYING && mmRect.contains(x, y)) { toggleMap(); return true }  // tap minimap = buka peta
-            taps.add(floatArrayOf(x, y))
+            taps.add(SpritePool.TapPoint.obtain(x, y))
         }
         return true
     }
@@ -1011,5 +1215,20 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
         }
         thread = null
         TileRenderer.release()
+    }
+
+    /**
+     * Membersihkan resource memori (Arrow pool, Tap pool, partikel, bitmap minimap)
+     * saat activity ditutup untuk meminimalkan beban Garbage Collector.
+     */
+    fun release() {
+        clearArrows()
+        clearTaps()
+        Arrow.clearPool()
+        SpritePool.TapPoint.clearPool()
+        SpritePool.clearParticles()
+        if (!mapBmp.isRecycled) {
+            mapBmp.recycle()
+        }
     }
 }

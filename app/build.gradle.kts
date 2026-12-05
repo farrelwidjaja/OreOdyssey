@@ -39,6 +39,11 @@ android {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
     }
+
+    // Unit test JVM: API Android (Looper, Handler, dll.) mengembalikan nilai default, bukan melempar error
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
 }
 
 dependencies {
@@ -48,6 +53,7 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.material)
     testImplementation(libs.junit)
+    testImplementation("org.json:json:20240303")   // org.json asli untuk tes JVM (CloudSaveTest)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(libs.androidx.junit)
 
@@ -64,4 +70,9 @@ dependencies {
 
     // AI Companion SDK (Google Gemini)
     implementation("com.google.ai.client.generativeai:generativeai:0.9.0")
+
+    // Animasi & Visual Loading (Community Libraries)
+    implementation("com.facebook.shimmer:shimmer:0.5.0")
+    implementation("com.airbnb.android:lottie:6.4.0")
+    implementation("com.daimajia.androidanimations:library:2.4@aar")
 }

@@ -7,6 +7,8 @@
 /.idea/workspace.xml
 /.idea/navEditor.xml
 /.idea/assetWizardSettings.xml
+/.idea/deploymentTargetSelector.xml
+/.idea/deviceHardwareInput.xml
 .DS_Store
 /build
 /captures
@@ -14,3 +16,13 @@
 .cxx
 local.properties
 .kotlin/
+
+# Hasil build & file sementara
+*.apk
+*.aab
+*.tmp
+*.log
+hs_err_pid*
+
+# Setting lokal Claude Code (skills tetap di-commit)
+.claude/settings.local.json

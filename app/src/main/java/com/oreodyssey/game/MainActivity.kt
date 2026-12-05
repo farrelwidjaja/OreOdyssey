@@ -14,21 +14,29 @@ import android.widget.Button
 import android.widget.GridLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.lifecycleScope
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.daimajia.androidanimations.library.Techniques
+import com.daimajia.androidanimations.library.YoYo
+import com.facebook.shimmer.ShimmerFrameLayout
 import com.oreodyssey.game.ai.AiCompanionManager
 import com.oreodyssey.game.ai.AiContextPayload
 import com.oreodyssey.game.audio.SoundManager
 import com.oreodyssey.game.core.GameState
+import com.oreodyssey.game.ui.CharacterPreview
 import com.oreodyssey.game.ui.TileRenderer
 import com.oreodyssey.game.core.GameView
+import com.oreodyssey.game.data.CloudSaveManager
 import com.oreodyssey.game.data.Session
 import com.oreodyssey.game.data.Store
+import com.oreodyssey.game.data.SyncResolution
 import com.oreodyssey.game.entities.Inventory
 import com.oreodyssey.game.entities.Items
 import com.oreodyssey.game.entities.Player
@@ -45,6 +53,7 @@ class MainActivity : AppCompatActivity(), GameView.Listener {
     private lateinit var mapControls: View
     private lateinit var overlay: View
     private lateinit var sageDialog: LinearLayout
+    private lateinit var sageShimmer: ShimmerFrameLayout
     private lateinit var tvSageResponse: TextView
     private lateinit var tvTitle: TextView
     private lateinit var tvSub: TextView
@@ -57,6 +66,23 @@ class MainActivity : AppCompatActivity(), GameView.Listener {
     private lateinit var tvBanner: TextView
     private val bannerQueue = ArrayDeque<String>()
     private var bannerShowing = false
+    private lateinit var charAvatar: CharacterPreview
+    private lateinit var tvPlayerNick: TextView
+    private lateinit var tvDepth: TextView
+    private lateinit var tvCoins: TextView
+    private lateinit var tvBagCoins: TextView
+    private lateinit var itemTooltipCard: View
+    private lateinit var tvTooltipName: TextView
+    private lateinit var tvTooltipStats: TextView
+    private lateinit var audioSettingsDialog: LinearLayout
+    private lateinit var sbMasterVol: SeekBar
+    private lateinit var sbBgmVol: SeekBar
+    private lateinit var sbSfxVol: SeekBar
+    private lateinit var tvMasterVol: TextView
+    private lateinit var tvBgmVol: TextView
+    private lateinit var tvSfxVol: TextView
+    private var lastPlayerHp = Player.MAX_HEALTH
+    private val hideTooltipRunnable = Runnable { itemTooltipCard.visibility = View.GONE }
     private lateinit var btnAction: Button
     private lateinit var btnNew: Button
     private lateinit var btnChar: Button
@@ -90,6 +116,7 @@ class MainActivity : AppCompatActivity(), GameView.Listener {
         mapControls = findViewById(R.id.mapControls)
         overlay = findViewById(R.id.overlay)
         sageDialog = findViewById(R.id.sageDialog)
+        sageShimmer = findViewById(R.id.sageShimmer)
         tvSageResponse = findViewById(R.id.tvSageResponse)
         tvTitle = findViewById(R.id.tvTitle)
         tvSub = findViewById(R.id.tvSub)
@@ -100,6 +127,20 @@ class MainActivity : AppCompatActivity(), GameView.Listener {
         expBar = findViewById(R.id.expBar)
         tvMission = findViewById(R.id.tvMission)
         tvBanner = findViewById(R.id.tvBanner)
+        charAvatar = findViewById(R.id.charAvatar)
+        tvPlayerNick = findViewById(R.id.tvPlayerNick)
+        tvDepth = findViewById(R.id.tvDepth)
+        tvCoins = findViewById(R.id.tvCoins)
+        tvBagCoins = findViewById(R.id.tvBagCoins)
+        itemTooltipCard = findViewById(R.id.itemTooltipCard)
+        tvTooltipName = findViewById(R.id.tvTooltipName)
+        tvTooltipStats = findViewById(R.id.tvTooltipStats)
+
+        charAvatar.profile = profile
+        tvPlayerNick.text = profile.nick
+        tvCoins.text = "🪙 ${profile.coins}"
+        tvBagCoins.text = "🪙 ${profile.coins}"
+
         btnAction = findViewById(R.id.btnAction)
         btnNew = findViewById(R.id.btnNew)
         btnChar = findViewById(R.id.btnChar)
@@ -116,7 +157,10 @@ class MainActivity : AppCompatActivity(), GameView.Listener {
 
         // Tombol Crystal Sage
         findViewById<Button>(R.id.btnSage).setOnClickListener { openSageDialog() }
-        findViewById<Button>(R.id.btnSageClose).setOnClickListener { sageDialog.visibility = View.GONE }
+        findViewById<Button>(R.id.btnSageClose).setOnClickListener {
+            sageShimmer.stopShimmer()
+            sageDialog.visibility = View.GONE
+        }
 
         // Tombol gerak layar sentuh (aktif selama ditahan)
         holdButton(findViewById(R.id.btnLeft)) { gameView.setLeft(it) }
@@ -131,6 +175,57 @@ class MainActivity : AppCompatActivity(), GameView.Listener {
         findViewById<Button>(R.id.btnMapOut).setOnClickListener { gameView.mapZoomOut() }
         findViewById<Button>(R.id.btnMapClose).setOnClickListener { gameView.toggleMap() }
 
+        // Dialog Pengaturan Audio (BGM & SFX)
+        audioSettingsDialog = findViewById(R.id.audioSettingsDialog)
+        sbMasterVol = findViewById(R.id.sbMasterVol)
+        sbBgmVol = findViewById(R.id.sbBgmVol)
+        sbSfxVol = findViewById(R.id.sbSfxVol)
+        tvMasterVol = findViewById(R.id.tvMasterVol)
+        tvBgmVol = findViewById(R.id.tvBgmVol)
+        tvSfxVol = findViewById(R.id.tvSfxVol)
+
+        findViewById<Button>(R.id.btnAudioSettings).setOnClickListener { openAudioSettings() }
+        findViewById<Button>(R.id.btnAudioSettingsHud).setOnClickListener { openAudioSettings() }
+        findViewById<Button>(R.id.btnCloseAudioSettings).setOnClickListener {
+            audioSettingsDialog.visibility = View.GONE
+        }
+        findViewById<Button>(R.id.btnTestSfx).setOnClickListener {
+            SoundManager.play(SoundManager.SFX_PICKUP)
+        }
+
+        sbMasterVol.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (fromUser) {
+                    SoundManager.setMasterVolume(progress / 100f)
+                    tvMasterVol.text = "$progress%"
+                }
+            }
+            override fun onStartTrackingTouch(sb: SeekBar?) {}
+            override fun onStopTrackingTouch(sb: SeekBar?) {}
+        })
+
+        sbBgmVol.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (fromUser) {
+                    SoundManager.setBgmVolume(progress / 100f)
+                    tvBgmVol.text = "$progress%"
+                }
+            }
+            override fun onStartTrackingTouch(sb: SeekBar?) {}
+            override fun onStopTrackingTouch(sb: SeekBar?) {}
+        })
+
+        sbSfxVol.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (fromUser) {
+                    SoundManager.setSfxVolume(progress / 100f)
+                    tvSfxVol.text = "$progress%"
+                }
+            }
+            override fun onStartTrackingTouch(sb: SeekBar?) {}
+            override fun onStopTrackingTouch(sb: SeekBar?) {}
+        })
+
         btnAction.setOnClickListener {
             when (gameView.state) {
                 GameState.PAUSE -> gameView.resumeGame()
@@ -143,8 +238,13 @@ class MainActivity : AppCompatActivity(), GameView.Listener {
             startActivity(Intent(this, CharacterActivity::class.java).putExtra("edit", true))
         }
         btnStory.setOnClickListener { startActivity(Intent(this, IntroActivity::class.java)) }
+        findViewById<Button>(R.id.btnCloudSync).setOnClickListener { doCloudSync() }
         btnExit.setOnClickListener {
             gameView.saveNow()
+            Session.accountId?.let { id ->
+                Session.profile?.coins = gameView.profile.coins
+                Store.saveProfile(this, id, gameView.profile)
+            }
             Session.logout()
             startActivity(Intent(this, LoginActivity::class.java))
             finish()
@@ -152,6 +252,10 @@ class MainActivity : AppCompatActivity(), GameView.Listener {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
+                if (audioSettingsDialog.visibility == View.VISIBLE) {
+                    audioSettingsDialog.visibility = View.GONE
+                    return
+                }
                 when (gameView.state) {
                     GameState.PLAYING -> gameView.pauseGame()
                     GameState.BAG -> gameView.toggleBag()
@@ -174,7 +278,20 @@ class MainActivity : AppCompatActivity(), GameView.Listener {
 
     override fun onResume() {
         super.onResume()
-        if (::gameView.isInitialized) Session.profile?.let { gameView.profile = it }   // setelah ubah karakter
+        SoundManager.resumeBgm()
+        if (SoundManager.activeTrack == SoundManager.BGM_NONE) {
+            SoundManager.playBgm(SoundManager.BGM_SURFACE)
+        }
+        Session.profile?.let {
+            if (::gameView.isInitialized) gameView.profile = it
+            if (::charAvatar.isInitialized) {
+                charAvatar.profile = it
+                charAvatar.invalidate()
+            }
+            if (::tvPlayerNick.isInitialized) tvPlayerNick.text = it.nick
+            if (::tvCoins.isInitialized) tvCoins.text = "🪙 ${it.coins}"
+            if (::tvBagCoins.isInitialized) tvBagCoins.text = "🪙 ${it.coins}"
+        }
     }
 
     // ===================== Keyboard (laptop / PC) =====================
@@ -218,6 +335,43 @@ class MainActivity : AppCompatActivity(), GameView.Listener {
         }
     }
 
+    // ===================== Cloud Save Synchronization =====================
+    private fun doCloudSync() {
+        val accountId = Session.accountId
+        val profile = Session.profile
+        if (accountId == null || profile == null || Session.isGuest) {
+            toast("Mode Tamu tidak dapat melakukan sinkronisasi cloud.")
+            return
+        }
+
+        toast("Menyinkronkan data ke Cloud...")
+        lifecycleScope.launch {
+            val localPayload = CloudSaveManager.buildLocalPayload(accountId, profile, gameView)
+            val result = CloudSaveManager.sync(this@MainActivity, localPayload)
+            toast(result.message)
+            if (result.resolution == SyncResolution.DOWNLOADED_CLOUD_TO_LOCAL && result.downloadedPayload != null) {
+                Session.profile = result.downloadedPayload.profile
+                gameView.applyCloudSave(result.downloadedPayload)
+                charAvatar.profile = result.downloadedPayload.profile
+                charAvatar.invalidate()
+                tvCoins.text = "🪙 ${result.downloadedPayload.profile.coins}"
+                tvBagCoins.text = "🪙 ${result.downloadedPayload.profile.coins}"
+            }
+        }
+    }
+
+    // ===================== Audio Settings Dialog =====================
+    private fun openAudioSettings() {
+        sbMasterVol.progress = (SoundManager.masterVolume * 100).toInt()
+        sbBgmVol.progress = (SoundManager.bgmVolume * 100).toInt()
+        sbSfxVol.progress = (SoundManager.sfxVolume * 100).toInt()
+        tvMasterVol.text = "${sbMasterVol.progress}%"
+        tvBgmVol.text = "${sbBgmVol.progress}%"
+        tvSfxVol.text = "${sbSfxVol.progress}%"
+        audioSettingsDialog.visibility = View.VISIBLE
+        YoYo.with(Techniques.ZoomIn).duration(200).playOn(audioSettingsDialog)
+    }
+
     // ===================== Crystal Sage AI Dialog =====================
     private fun openSageDialog() {
         // Hanya bisa dibuka saat game berjalan atau tas terbuka
@@ -225,7 +379,9 @@ class MainActivity : AppCompatActivity(), GameView.Listener {
         if (gs != GameState.PLAYING && gs != GameState.BAG) return
 
         sageDialog.visibility = View.VISIBLE
-        tvSageResponse.text = "✦ Crystal Sage sedang merenungkan kondisimu... ✦"
+        tvSageResponse.visibility = View.GONE
+        sageShimmer.visibility = View.VISIBLE
+        sageShimmer.startShimmer()
 
         // Ambil daftar item yang ada di inventaris
         val inv = gameView.inventory
@@ -243,12 +399,24 @@ class MainActivity : AppCompatActivity(), GameView.Listener {
             isDaytime = gameView.isDaytime,
             inventoryItems = heldItems,
             nearbyMonsters = gameView.nearbyMonsterNames,
-            playerName = Session.profile?.nick ?: "Petualang"
+            playerName = Session.profile?.nick ?: "Petualang",
+            currentBiome = gameView.currentBiome,
+            equippedItem = gameView.currentEquippedItemName,
+            surroundingEvent = gameView.currentSurroundingEvent
         )
 
         CoroutineScope(Dispatchers.Main).launch {
             val response = AiCompanionManager.ask(ctx)
+            sageShimmer.stopShimmer()
+            sageShimmer.visibility = View.GONE
+            tvSageResponse.visibility = View.VISIBLE
+            tvSageResponse.alpha = 0f
             tvSageResponse.text = response
+            tvSageResponse.animate()
+                .alpha(1f)
+                .setDuration(350)
+                .start()
+            SoundManager.play(SoundManager.SFX_PICKUP)
         }
     }
 
@@ -261,14 +429,41 @@ class MainActivity : AppCompatActivity(), GameView.Listener {
         stateListAnimator = null
     }
 
+    private fun showItemTooltip(itemId: Int) {
+        if (itemId == 0) {
+            itemTooltipCard.removeCallbacks(hideTooltipRunnable)
+            itemTooltipCard.visibility = View.GONE
+            return
+        }
+        val info = Items.info(itemId)
+        tvTooltipName.text = info.name
+        val stats = ArrayList<String>()
+        if (info.damage > 0) stats.add("⚔️ Serangan +${info.damage}")
+        if (info.shield > 0) stats.add("🛡️ Pertahanan +${info.shield}%")
+        if (info.heal > 0) stats.add("❤️ Pulihkan +${info.heal} HP")
+        if (info.placeable) stats.add("🧱 Dapat diletakkan")
+        if (stats.isEmpty()) stats.add("📦 Bahan Kerajinan")
+        tvTooltipStats.text = stats.joinToString("  •  ")
+
+        itemTooltipCard.removeCallbacks(hideTooltipRunnable)
+        itemTooltipCard.visibility = View.VISIBLE
+        YoYo.with(Techniques.FadeIn).duration(150).playOn(itemTooltipCard)
+        itemTooltipCard.postDelayed(hideTooltipRunnable, 2500)
+    }
+
     private fun buildHotbar() {
         for (i in 0 until Inventory.HOTBAR) {
             val b = makeCell()
             b.layoutParams = LinearLayout.LayoutParams(dp(46), dp(46)).apply { marginEnd = dp(2) }
             b.setOnClickListener {
+                YoYo.with(Techniques.Pulse).duration(150).playOn(b)
+                val inv = gameView.inventory
                 if (gameView.state == GameState.BAG) {            // tas terbuka: kembalikan item ke tas
-                    gameView.inventory.moveToBag(i); refreshInventoryUi()
-                } else gameView.selectSlot(i)
+                    inv.moveToBag(i); refreshInventoryUi()
+                } else {
+                    gameView.selectSlot(i)
+                    if (inv.counts[i] > 0) showItemTooltip(inv.ids[i])
+                }
             }
             b.setOnLongClickListener {
                 val inv = gameView.inventory
@@ -285,7 +480,12 @@ class MainActivity : AppCompatActivity(), GameView.Listener {
             b.layoutParams = GridLayout.LayoutParams().apply {
                 width = dp(46); height = dp(46); setMargins(dp(1), dp(1), dp(1), dp(1))
             }
-            b.setOnClickListener { gameView.inventory.moveToHotbar(slot); refreshInventoryUi() }
+            b.setOnClickListener {
+                YoYo.with(Techniques.Pulse).duration(150).playOn(b)
+                val inv = gameView.inventory
+                if (inv.counts[slot] > 0) showItemTooltip(inv.ids[slot])
+                inv.moveToHotbar(slot); refreshInventoryUi()
+            }
             b.setOnLongClickListener {
                 val inv = gameView.inventory
                 if (inv.counts[slot] > 0) toast(Items.info(inv.ids[slot]).name); true
@@ -345,6 +545,15 @@ class MainActivity : AppCompatActivity(), GameView.Listener {
         hpBar.progress = health.coerceIn(0, maxHealth)
         tvHp.text = "HP $health/$maxHealth"
         tvTime.text = timeText
+        tvDepth.text = "⛏️ ${gameView.playerDepth}m"
+        val coins = gameView.profile.coins
+        tvCoins.text = "🪙 $coins"
+        tvBagCoins.text = "🪙 $coins"
+
+        if (health < lastPlayerHp && health > 0) {
+            YoYo.with(Techniques.Shake).duration(300).playOn(hpBar)
+        }
+        lastPlayerHp = health
     }
 
     override fun onProgressChanged(info: ProgressHud) {
@@ -383,7 +592,10 @@ class MainActivity : AppCompatActivity(), GameView.Listener {
             GameState.PLAYING, GameState.BAG, GameState.MAP -> overlay.visibility = View.GONE
             else -> showOverlay(state)
         }
-        if (state == GameState.BAG) refreshInventoryUi()
+        if (state == GameState.BAG) {
+            refreshInventoryUi()
+            YoYo.with(Techniques.FadeIn).duration(200).playOn(bagPanel)
+        }
     }
 
     private fun showOverlay(state: GameState) {
@@ -412,14 +624,22 @@ class MainActivity : AppCompatActivity(), GameView.Listener {
 
     override fun onPause() {
         super.onPause()
+        SoundManager.pauseBgm()
         if (::gameView.isInitialized) {
             gameView.pauseGame()
             gameView.saveNow()
+            Session.accountId?.let { id ->
+                Session.profile?.coins = gameView.profile.coins
+                Store.saveProfile(this, id, gameView.profile)
+            }
         }
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        if (::gameView.isInitialized) {
+            gameView.release()
+        }
         SoundManager.release()
         TileRenderer.release()
     }
