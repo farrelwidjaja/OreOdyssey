@@ -49,7 +49,10 @@ Berikut adalah dokumentasi tampilan antarmuka game pada berbagai kondisi permain
   - *Kelelawar (Bat)*: Terbang menembus ruang sempit di kedalaman gua.
   - *Golem Batu*: Monster tangguh dengan HP tinggi dan resistensi terhadap efek pentalan (*knockback*).
   - *Pengintai Alien & Drone Alien* (Stage 4, hanya di arena): pengintai mengejar dan menerjang dari jauh, drone melayang lalu menukik.
-- **Mekanisme Tempur Lengkap**: Senjata jarak dekat (Pedang Kayu s.d. Berlian), senjata jarak jauh (Busur panah dengan lintasan fisika gravitasi), teks damage melayang (*Floating Damage Text*), dan tabel jarahan (*Loot Table*).
+- **Mekanisme Tempur Lengkap**: Senjata jarak dekat (Pedang Kayu s.d. Berlian), senjata jarak jauh (Busur panah dengan lintasan fisika gravitasi), **Tongkat Kristal** (bola sihir lurus, tanpa amunisi, jeda 0,6 detik), teks damage melayang (*Floating Damage Text*), dan tabel jarahan (*Loot Table*).
+- **Tombol SERANG (⚔)**: menyerang musuh terdekat di arah hadap dengan senjata di tangan (pedang/tangan kosong memukul, busur & tongkat menembak). Tahan untuk menyerang berulang. Ketuk langsung pada monster tetap berfungsi.
+- **Armor & Perisai**: helm dan zirah (Kayu, Tembaga, Besi, Kristal, Berlian) menambah HP maksimum; perisai mengurangi damage. Yang terbaik di tas dipakai otomatis dan tampil di badan karakter.
+- **Bahan per Kedalaman**: tembaga melimpah di lapisan dangkal (≤55 blok), kristal hanya di gua kristal sedalam ≥50 blok, berlian di lapisan terdalam dan lebih sering di gua lava dasar dunia.
 
 ### 4. 🎨 Kustomisasi Karakter & HUD Terpadu
 - **Kustomisasi Karakter Real-time**: Kostumisasi lengkap mencakup warna kulit, gaya & warna rambut, kemeja, celana/rok, serta jenis kelamin.
@@ -59,7 +62,9 @@ Berikut adalah dokumentasi tampilan antarmuka game pada berbagai kondisi permain
 - **Crossfading Halus Antar-Kedalaman**: Memadukan 3 trek musik Ogg Vorbis yang berputar mulus sesuai kedalaman pemain (*Surface*, *Cave*, *Deep Lava Cavern*) menggunakan `ValueAnimator`.
 - **Pengaturan Audio Mandiri**: Dialog pengaturan audio dalam game dengan slider *SeekBar* terpisah untuk Master Volume, Musik BGM, dan Efek Suara (SFX).
 
-### 6. ☁️ Cloud Save & Sinkronisasi
+### 6. ☁️ Autosave, Cloud Save & Sinkronisasi
+- **Autosave**: untuk akun lokal & Google, game menyimpan otomatis tiap 30 detik bila ada perubahan, saat game dijeda/ditutup, dan segera setelah misi/stage selesai, naik level, atau crafting. Mode tamu tidak menyimpan.
+- **Sinkron Otomatis (akun Google)**: setiap autosave ikut diunggah ke cloud (berkala maks 1x per menit, event penting & jeda langsung). Saat menekan MAIN, data cloud dipakai bila lebih baru dari simpanan di HP.
 - **Format Penyimpanan Kompak**: Serialisasi profil karakter, koin, inventori, HP, dan progres cerita (level, EXP, stage, misi) ke format JSON.
 - **Resolusi Konflik Otomatis**: Mendeteksi versi penyimpanan terbaru berdasarkan stempel waktu (*timestamp*) antara penyimpanan lokal dan cloud.
 
@@ -101,7 +106,7 @@ Berikut adalah dokumentasi tampilan antarmuka game pada berbagai kondisi permain
 | **Bergerak ke Kanan** | Tombol `▶` di kiri bawah | Tombol `D` atau Panah Kanan |
 | **Melompat** | Tombol `▲` di kanan bawah | Tombol `W` atau `Spasi` |
 | **Gali / Pasang Balok** | Ketuk langsung pada balok di layar | Klik Kiri Mouse pada balok |
-| **Menyerang Monster** | Ketuk langsung pada monster | Klik Kiri Mouse pada monster |
+| **Menyerang Monster** | Ketuk langsung pada monster, atau tombol `⚔` di kanan bawah | Klik Kiri Mouse pada monster, atau tombol `J` / `X` |
 | **Buka Tas / Inventori** | Tombol `TAS (B)` di kanan atas | Tombol `B` |
 | **Buka Peta Dunia** | Tombol `PETA (M)` di kanan atas | Tombol `M` |
 | **Masuk / Kabur Arena** | Tombol `⚔ ARENA` / `KABUR` di kanan atas (Stage 4) | - |
@@ -133,6 +138,17 @@ Fitur asisten pintar *Crystal Sage* membutuhkan API key gratis dari Google AI St
    GEMINI_API_KEY=masukkan_api_key_gemini_anda_di_sini
    ```
 > **Catatan:** Jika Anda tidak mengisi API Key, game akan tetap berjalan dengan lancar menggunakan sistem *offline rule-based fallback*.
+
+### 3b. Konfigurasi Login Google (Credential Manager)
+Tombol **LOGIN DENGAN GOOGLE** memakai *Sign in with Google* lewat Android Credential Manager (pemilih akun Google yang ada di HP). Agar berfungsi:
+1. Di [Google Cloud Console](https://console.cloud.google.com/) buat/pilih project, lalu isi **OAuth consent screen** (tipe *External*, tambahkan email penguji selama status *Testing*).
+2. **Credentials → Create credentials → OAuth client ID → Android**: package name `com.oreodyssey.game` dan **SHA-1** sertifikat penandatangan. SHA-1 debug bisa dilihat dengan `./gradlew signingReport` (varian `debug`). Untuk build rilis / Play Store, tambahkan juga SHA-1 kunci rilis dan SHA-1 *App signing key* dari Play Console.
+3. **Credentials → Create credentials → OAuth client ID → Web application**. Salin *Client ID*-nya.
+4. Tambahkan ke `local.properties`:
+   ```properties
+   GOOGLE_WEB_CLIENT_ID=xxxxxxxxxxxx-xxxxxxxx.apps.googleusercontent.com
+   ```
+5. Build ulang. Tanpa nilai ini, tombol Google menampilkan pesan "Login Google belum dikonfigurasi".
 
 ### 4. Build dan Jalankan Aplikasi (Android Studio)
 1. Buka folder `OreOdyssey` melalui **Android Studio**.
@@ -209,4 +225,5 @@ OreOdyssey/
 - Dikembangkan sebagai proyek aplikasi mobile **Semester 5 Mobile Programming**.
 - **Aset Grafis Sprite**: Diadaptasi dari *Kenney Pixel Platformer (Public Domain / CC0)*.
 - **Implementasi Noise**: Algoritma 2D Noise berbasis open-source *OpenSimplex2*.
+- **Font**: *Fredoka* dan *Nunito* dari Google Fonts, SIL Open Font License 1.1 (teks lisensi di [`docs/licenses/`](docs/licenses/)).
 - **Lisensi**: Proyek ini dilisensikan di bawah [MIT License](LICENSE).

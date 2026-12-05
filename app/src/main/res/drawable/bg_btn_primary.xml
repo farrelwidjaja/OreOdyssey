@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Tombol MASUK: gradasi ungu terang -> ungu gelap + ripple jelas -->
+<ripple xmlns:android="http://schemas.android.com/apk/res/android" android:color="#66FFFFFF">
+    <item>
+        <shape android:shape="rectangle">
+            <gradient android:angle="270" android:endColor="#5234D0" android:startColor="#8E70FF" />
+            <corners android:radius="10dp" />
+            <stroke android:width="1dp" android:color="#A08CFF" />
+        </shape>
+    </item>
+</ripple>

@@ -3,6 +3,8 @@ package com.oreodyssey.game
 
 import android.content.Intent
 import android.os.Bundle
+import android.view.View
+import android.view.animation.DecelerateInterpolator
 import android.widget.Button
 import android.widget.EditText
 import android.widget.TextView
@@ -14,23 +16,29 @@ import androidx.credentials.CredentialManagerCallback
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.GetCredentialResponse
+import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.NoCredentialException
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException
 import com.oreodyssey.game.data.Session
 import com.oreodyssey.game.data.Store
+import com.oreodyssey.game.ui.StarfieldView
 
 class LoginActivity : AppCompatActivity() {
 
     companion object {
-        // Isi dengan "Web client ID" dari Google Cloud Console (lihat panduan)
-        private const val WEB_CLIENT_ID = "GANTI_DENGAN_WEB_CLIENT_ID"
+        // "Web client ID" dari Google Cloud Console, diisi lewat local.properties:
+        //   GOOGLE_WEB_CLIENT_ID=xxxxxxxx.apps.googleusercontent.com
+        private val WEB_CLIENT_ID = BuildConfig.GOOGLE_WEB_CLIENT_ID
     }
 
     private lateinit var etUser: EditText
     private lateinit var etPass: EditText
     private lateinit var tvMsg: TextView
+    private lateinit var starfield: StarfieldView
+    private var introPending = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -43,6 +51,47 @@ class LoginActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnRegister).setOnClickListener { doRegister() }
         findViewById<Button>(R.id.btnGoogle).setOnClickListener { googleSignIn() }
         findViewById<Button>(R.id.btnGuest).setOnClickListener { playAsGuest() }
+
+        starfield = findViewById(R.id.starfield)
+        if (savedInstanceState == null) prepareIntroAnimation()   // hanya sekali saat halaman dibuka
+    }
+
+    // ===================== Tampilan (tanpa logika login) =====================
+    override fun onResume() {
+        super.onResume()
+        starfield.resumeAnimation()
+    }
+
+    override fun onPause() {
+        starfield.pauseAnimation()       // hemat baterai: bintang berhenti saat tidak di depan
+        super.onPause()
+    }
+
+    /** Sembunyikan kartu & bintang dulu; animasi dimulai saat window tampil (setelah splash sistem). */
+    private fun prepareIntroAnimation() {
+        val card = findViewById<View>(R.id.loginCard)
+        card.alpha = 0f
+        card.translationY = 28f * resources.displayMetrics.density
+        starfield.hide()
+        introPending = true
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && introPending) { introPending = false; playIntroAnimation() }
+    }
+
+    /** Kartu fade-in + naik pelan dari bawah, bintang memudar masuk (±500 ms). */
+    private fun playIntroAnimation() {
+        val card = findViewById<View>(R.id.loginCard)
+        card.animate()
+            .alpha(1f)
+            .translationY(0f)
+            .setStartDelay(80)
+            .setDuration(500)
+            .setInterpolator(DecelerateInterpolator(1.6f))
+            .start()
+        starfield.fadeIn(600)
     }
 
     private fun show(msg: String) { tvMsg.text = msg }
@@ -76,14 +125,25 @@ class LoginActivity : AppCompatActivity() {
         finish()
     }
 
+    /** Pesan error login Google yang bisa dipahami pemain (dan petunjuk konfigurasi untuk developer). */
+    private fun googleErrorMessage(e: GetCredentialException): String = when (e) {
+        is GetCredentialCancellationException -> "Login Google dibatalkan."
+        is NoCredentialException ->
+            "Tidak ada akun Google yang bisa dipakai. Tambahkan akun Google di Setelan HP, " +
+                "atau cek SHA-1 & package name di Google Cloud Console."
+        else -> "Login Google gagal: ${e.message ?: e.type}"
+    }
+
     private fun googleSignIn() {
-        if (WEB_CLIENT_ID.startsWith("GANTI")) {
-            show("Google Sign-In belum dikonfigurasi. Isi WEB_CLIENT_ID dulu (lihat panduan).")
+        if (WEB_CLIENT_ID.isBlank()) {
+            show("Login Google belum dikonfigurasi: isi GOOGLE_WEB_CLIENT_ID di local.properties (lihat README).")
             return
         }
+        // Pemilih akun: semua akun Google di HP ini (bukan hanya yang pernah login ke game)
         val option = GetGoogleIdOption.Builder()
             .setFilterByAuthorizedAccounts(false)
             .setServerClientId(WEB_CLIENT_ID)
+            .setAutoSelectEnabled(false)
             .build()
         val request = GetCredentialRequest.Builder().addCredentialOption(option).build()
 
@@ -103,7 +163,7 @@ class LoginActivity : AppCompatActivity() {
                 }
 
                 override fun onError(e: GetCredentialException) {
-                    show("Login Google gagal: ${e.message}")
+                    show(googleErrorMessage(e))
                 }
             }
         )

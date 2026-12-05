@@ -15,14 +15,15 @@ android {
         versionCode = 1
         versionName = "1.0"
 
-        // Baca Gemini API Key dari local.properties secara aman
+        // Baca kunci dari local.properties secara aman (file ini tidak ikut ke git)
         val propFile = rootProject.file("local.properties")
-        val geminiKey = if (propFile.exists()) {
-            val props = Properties()
-            props.load(propFile.inputStream())
-            props.getProperty("GEMINI_API_KEY", "")
-        } else ""
+        val localProps = Properties()
+        if (propFile.exists()) localProps.load(propFile.inputStream())
+        val geminiKey = localProps.getProperty("GEMINI_API_KEY", "")
         buildConfigField("String", "GEMINI_API_KEY", "\"$geminiKey\"")
+        // Web client ID (OAuth 2.0, tipe "Web application") dari Google Cloud Console untuk Sign in with Google
+        val googleWebClientId = localProps.getProperty("GOOGLE_WEB_CLIENT_ID", "")
+        buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleWebClientId\"")
     }
 
     buildFeatures {

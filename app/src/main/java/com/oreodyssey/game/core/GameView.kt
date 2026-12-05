@@ -14,6 +14,7 @@ import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import com.oreodyssey.game.combat.AttackTargeting
 import com.oreodyssey.game.combat.LootTable
 import com.oreodyssey.game.data.CloudSavePayload
 import com.oreodyssey.game.data.Profile
@@ -72,10 +73,20 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
         fun onProgressMessages(messages: List<String>) {}
         /** Tombol arena: [canEnter] = stage aktif punya arena dan pemain di dunia tambang. */
         fun onArenaChanged(canEnter: Boolean, inArena: Boolean) {}
+        /** Autosave lokal selesai ditulis ([important] = setelah misi/stage/level/crafting). */
+        fun onAutoSaved(important: Boolean) {}
     }
 
     companion object {
         private const val REACH = TILE_SIZE * 5f
+        private const val ATTACK_MELEE_RANGE = TILE_SIZE * 3.5f   // tombol SERANG: jangkauan pedang / tangan
+        private const val ATTACK_BOW_RANGE = TILE_SIZE * 14f      // tombol SERANG: busur membidik musuh sejauh ini
+        private const val STAFF_SPEED = 1100f                     // bola sihir: lurus, tanpa gravitasi
+        private const val STAFF_LIFE = 0.6f                       // jangkauan ±660 px (±10 tile)
+        private const val ATTACK_STAFF_RANGE = STAFF_SPEED * STAFF_LIFE
+        private const val ATTACK_OVERLAP = 24f                    // musuh menempel di belakang badan tetap kena
+        private const val MELEE_COOLDOWN = 0.25f
+        private const val FIST_DAMAGE = 5
         private const val DAY_LEN = 300f            // 1 hari game = 5 menit
         private const val TWO_PI = 6.2831855f
         private const val ARROW_SPEED = 1500f
@@ -180,10 +191,15 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
     private var invuln = 0f
     private var attackCd = 0f
     private var bowCd = 0f
+    private var staffCd = 0f
+    private var lastArmorHp = 0                // bonus HP armor yang sedang berlaku
     private var spawnTimer = 0f
     private var regenTimer = 0f
     private var hudTimer = 0f
-    private var saveTimer = 0f
+    private val autoSave = AutoSaveTracker()  // autosave berkala + setelah event penting
+    private var savedX = 0f                    // posisi saat simpan terakhir (deteksi perubahan)
+    private var savedY = 0f
+    private var lastSaveTickNs = 0L            // waktu nyata frame sebelumnya (untuk jadwal autosave)
     private var lastHealth = -1
     private var lastMaxHealth = -1
 
@@ -191,6 +207,7 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
     @Volatile private var leftHeld = false
     @Volatile private var rightHeld = false
     @Volatile private var wantJump = false
+    @Volatile private var attackHeld = false   // tombol SERANG / keyboard J, X ditahan
     private val taps = ConcurrentLinkedQueue<SpritePool.TapPoint>()
 
     // Peta: 1 piksel bitmap = 1 tile. Diperbarui per tile, bukan digambar ulang tiap frame.
@@ -228,6 +245,7 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
     fun setLeft(b: Boolean) { leftHeld = b }
     fun setRight(b: Boolean) { rightHeld = b }
     fun setJump(b: Boolean) { wantJump = b }
+    fun setAttack(b: Boolean) { attackHeld = b }
 
     private fun setState(s: GameState) { state = s; notifyState() }
 
@@ -412,7 +430,10 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
         val r = Items.recipes[i]
         val ok = synchronized(lock) {
             val crafted = inventory.craft(r)
-            if (crafted) { collectProgress(progress.onCraft(r.result, r.count)); flushProgress() }
+            if (crafted) {
+                collectProgress(progress.onCraft(r.result, r.count)); flushProgress()
+                autoSave.markImportant()
+            }
             crafted
         }
         if (ok) notifyInv()
@@ -420,7 +441,7 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
     }
 
     private fun notifyState() { val s = state; main.post { listener?.onStateChanged(s) } }
-    private fun notifyInv() { main.post { listener?.onInventoryChanged() } }
+    private fun notifyInv() { autoSave.markDirty(); main.post { listener?.onInventoryChanged() } }
     private fun notifyHud() {
         val h = player.health; val mh = player.maxHealth; val t = timeText()
         main.post { listener?.onHudChanged(h, mh, t) }
@@ -439,7 +460,7 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
     /** HP maks mengikuti level. Naik level = HP penuh. Dipanggil di dalam lock. */
     private fun applyLevelStats(healOnLevelUp: Boolean) {
         val before = player.maxHealth
-        player.maxHealth = Player.MAX_HEALTH + (progress.level - 1) * Progress.HP_PER_LEVEL
+        player.maxHealth = Player.MAX_HEALTH + (progress.level - 1) * Progress.HP_PER_LEVEL + armorBonus()
         if (healOnLevelUp && player.maxHealth > before) player.health = player.maxHealth
         player.health = min(player.health, player.maxHealth)
     }
@@ -447,6 +468,8 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
     /** Kumpulkan hasil event progres (di dalam lock). Dikirim ke UI oleh flushProgress(). */
     private fun collectProgress(result: List<String>?) {
         if (result == null) return
+        // Daftar kosong = progres misi bertambah; berisi pesan = misi/stage selesai atau naik level
+        if (result.isEmpty()) autoSave.markDirty() else autoSave.markImportant()
         applyLevelStats(healOnLevelUp = true)
         pendingMsgs.addAll(result)
         progressDirty = true
@@ -484,7 +507,7 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
         inventory.clear()
         clearTaps(); monsters.clear(); clearArrows()
         dayTime = DAY_LEN * 0.05f
-        invuln = 0f; spawnTimer = 0f; saveTimer = 0f
+        invuln = 0f; spawnTimer = 0f; autoSave.markSaved()
         progress.reset()
         applyLevelStats(healOnLevelUp = false)
         player.respawn(world)
@@ -586,7 +609,10 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
                 dayTime = dayTime,
                 progress = progress.snapshot(),
                 seed = miningWorld.currentSeed
-            )
+            ).also {
+                savedX = player.x; savedY = player.y
+                autoSave.markSaved()
+            }
         }
         // Tulis ke disk di background — tidak memblokir game thread
         ioScope.launch {
@@ -642,8 +668,12 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
     private fun step(dt: Float) {
         if (state != GameState.PLAYING) { clearTaps(); return }
         dayTime = (dayTime + dt) % DAY_LEN
-        invuln -= dt; attackCd -= dt; bowCd -= dt
+        invuln -= dt; attackCd -= dt; bowCd -= dt; staffCd -= dt
         processTaps()
+        if (attackHeld) attackFacing()
+        // Helm / zirah terbaik di tas menambah HP maks; hitung ulang hanya jika berubah
+        val armorHp = armorBonus()
+        if (armorHp != lastArmorHp) { lastArmorHp = armorHp; applyLevelStats(healOnLevelUp = false); notifyHud() }
 
         val dir = (if (rightHeld) 1 else 0) - (if (leftHeld) 1 else 0)
         player.update(dt, world, dir, wantJump)
@@ -697,14 +727,16 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
         // Panah: gravitasi ringan, berhenti jika kena blok atau monster
         for (i in arrows.indices.reversed()) {
             val a = arrows[i]
-            a.vy += 500f * dt
+            if (!a.magic) a.vy += 500f * dt          // bola sihir terbang lurus
             a.x += a.vx * dt; a.y += a.vy * dt; a.life -= dt
             var dead = a.life <= 0f
             if (!dead && world.isSolid(floor(a.x / TILE_SIZE).toInt(), floor(a.y / TILE_SIZE).toInt())) dead = true
             if (!dead) for (m in monsters) {
                 if (m.containsPoint(a.x, a.y, 4f)) {
-                    m.hurt(22, if (a.vx > 0f) 1 else -1)
-                    SpritePool.emitDamage(m.centerX, m.y - 12f, "-22", 0xFF80D8FF.toInt())
+                    m.hurt(a.damage, if (a.vx > 0f) 1 else -1)
+                    SpritePool.emitDamage(m.centerX, m.y - 12f, if (a.magic) "-${Items.STAFF_DAMAGE}" else "-${Arrow.ARROW_DAMAGE}",
+                        if (a.magic) 0xFFE1BEE7.toInt() else 0xFF80D8FF.toInt())
+                    if (a.magic) SpritePool.emitDust(a.x, a.y, 0xFFCE93D8.toInt(), 6)
                     dead = true; break
                 }
             }
@@ -774,8 +806,18 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
             lastHealth = player.health; lastMaxHealth = player.maxHealth; hudTimer = 0f; notifyHud()
         }
 
-        saveTimer += dt
-        if (saveTimer >= 30f) { saveTimer = 0f; saveNow() }     // autosave tiap 30 detik
+        // Autosave: tiap 30 detik bila ada perubahan, atau segera setelah event penting
+        if (abs(player.x - savedX) + abs(player.y - savedY) > TILE_SIZE) autoSave.markDirty()
+        // Jadwal autosave memakai waktu nyata: dt game dibatasi 33 ms/frame, jadi di HP yang lambat
+        // "30 detik game" bisa jauh lebih lama dari 30 detik sungguhan.
+        val nowNs = System.nanoTime()
+        val realDt = if (lastSaveTickNs == 0L) dt else ((nowNs - lastSaveTickNs) / 1_000_000_000f).coerceIn(0f, 1f)
+        lastSaveTickNs = nowNs
+        val saveReason = autoSave.tick(realDt)
+        if (saveReason != SaveReason.NONE && saveNow()) {
+            val important = saveReason == SaveReason.IMPORTANT
+            main.post { listener?.onAutoSaved(important) }
+        }
 
         if (player.health <= 0) {
             if (inArena) { failArena(); flushProgress() }
@@ -829,6 +871,20 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
         return best
     }
 
+    /** Helm & zirah terbaik di tas / hotbar dipakai otomatis (seperti perisai). Tanpa alokasi. */
+    private fun bestArmor(slot: Int): Int {
+        var best = 0; var hp = 0
+        for (i in 0 until Inventory.SIZE) {
+            if (inventory.counts[i] <= 0) continue
+            val info = Items.info(inventory.ids[i])
+            if (info.armorSlot == slot && info.armorHp > hp) { hp = info.armorHp; best = inventory.ids[i] }
+        }
+        return best
+    }
+
+    private fun armorBonus(): Int =
+        Items.info(bestArmor(Items.SLOT_HELM)).armorHp + Items.info(bestArmor(Items.SLOT_CHEST)).armorHp
+
     private fun hurtPlayer(dmg: Int) {
         if (invuln > 0f) return
         invuln = 0.8f
@@ -854,6 +910,55 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
         notifyInv()
     }
 
+    /** Pukulan jarak dekat ke [m] (dipakai tap monster & tombol SERANG). */
+    private fun meleeHit(m: Monster, weaponDamage: Int) {
+        val dmg = if (weaponDamage > 0) weaponDamage else FIST_DAMAGE
+        m.hurt(dmg, if (m.centerX > player.centerX) 1 else -1)
+        SpritePool.emitDamage(m.centerX, m.y - 12f, "-$dmg", 0xFFFFD54F.toInt())
+        attackCd = MELEE_COOLDOWN
+        SoundManager.play(SoundManager.SFX_SWING)
+    }
+
+    /**
+     * Tombol SERANG: serang musuh terdekat di arah hadap dengan senjata di tangan.
+     * Busur menembak ke musuh itu (atau lurus ke depan bila tidak ada musuh);
+     * pedang / tangan kosong memukul musuh dalam jangkauan. Ditahan = serang berulang
+     * mengikuti cooldown senjata. Tap langsung ke monster tetap berfungsi seperti biasa.
+     */
+    private fun attackFacing() {
+        val selId = inventory.selectedId()
+        val cx = player.centerX; val cy = player.centerY
+        if (selId == Items.BOW) {
+            val t = AttackTargeting.nearestInFront(monsters, cx, cy, player.facing, ATTACK_BOW_RANGE, ATTACK_OVERLAP)
+            if (t != null) shoot(t.centerX, t.centerY)
+            else shoot(cx + player.facing * ATTACK_BOW_RANGE, player.y + 30f)
+            return
+        }
+        if (selId == Items.STAFF_CRYSTAL) {
+            val t = AttackTargeting.nearestInFront(monsters, cx, cy, player.facing, ATTACK_STAFF_RANGE, ATTACK_OVERLAP)
+            if (t != null) castStaff(t.centerX, t.centerY)
+            else castStaff(cx + player.facing * ATTACK_STAFF_RANGE, player.y + 30f)
+            return
+        }
+        if (attackCd > 0f) return
+        val t = AttackTargeting.nearestInFront(monsters, cx, cy, player.facing, ATTACK_MELEE_RANGE, ATTACK_OVERLAP)
+        if (t != null) meleeHit(t, Items.info(selId).damage)
+        else { attackCd = MELEE_COOLDOWN; SoundManager.play(SoundManager.SFX_SWING) }   // ayunan kosong
+    }
+
+    /** Tongkat kristal: bola sihir lurus ke (wx, wy). Tanpa amunisi, dibatasi jeda. */
+    private fun castStaff(wx: Float, wy: Float) {
+        if (staffCd > 0f) return
+        val sy = player.y + 30f
+        val dx = wx - player.centerX; val dy = wy - sy
+        val d = max(1f, hypot(dx, dy))
+        arrows.add(Arrow.obtain(player.centerX, sy, dx / d * STAFF_SPEED, dy / d * STAFF_SPEED,
+            Items.STAFF_DAMAGE, magic = true, life = STAFF_LIFE))
+        player.facing = if (dx >= 0f) 1 else -1
+        staffCd = Items.STAFF_COOLDOWN
+        SoundManager.play(SoundManager.SFX_ARROW)
+    }
+
     private fun processTaps() {
         var changed = false
         while (true) {
@@ -873,8 +978,9 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
                 }
                 continue
             }
-            // 2) Busur: tembak ke arah tap (tidak perlu dekat)
+            // 2) Busur / tongkat kristal: tembak ke arah tap (tidak perlu dekat)
             if (selId == Items.BOW) { shoot(wx, wy); continue }
+            if (selId == Items.STAFF_CRYSTAL) { castStaff(wx, wy); continue }
 
             if (hypot(wx - player.centerX, wy - player.centerY) > REACH) continue
 
@@ -882,13 +988,7 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
             var hit = false
             for (m in monsters) {
                 if (m.containsPoint(wx, wy)) {
-                    if (attackCd <= 0f) {
-                        val dmg = if (info.damage > 0) info.damage else 5
-                        m.hurt(dmg, if (m.centerX > player.centerX) 1 else -1)
-                        SpritePool.emitDamage(m.centerX, m.y - 12f, "-$dmg", 0xFFFFD54F.toInt())
-                        attackCd = 0.25f
-                        SoundManager.play(SoundManager.SFX_SWING)
-                    }
+                    if (attackCd <= 0f) meleeHit(m, info.damage)
                     hit = true; break
                 }
             }
@@ -1028,6 +1128,14 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
         for (i in monsters.indices) drawMonster(canvas, monsters[i])
         for (i in arrows.indices) {
             val a = arrows[i]
+            if (a.magic) {
+                // Bola sihir kristal: inti terang + pendar ungu (gaya kotak piksel)
+                paint.color = 0x66BA68C8
+                canvas.drawRect(a.x - 12f, a.y - 12f, a.x + 12f, a.y + 12f, paint)
+                paint.color = 0xFFE1BEE7.toInt()
+                canvas.drawRect(a.x - 6f, a.y - 6f, a.x + 6f, a.y + 6f, paint)
+                continue
+            }
             paint.color = 0xFFEEEEEE.toInt()
             canvas.drawLine(a.x - a.vx * 0.03f, a.y - a.vy * 0.03f, a.x, a.y, paint)
         }
@@ -1317,6 +1425,20 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
 
         CharacterRenderer.draw(c, paint, profile, px, py, d)
 
+        // Armor terpakai: zirah menutup badan, helm menutup atas kepala (warna bahan)
+        val chest = bestArmor(Items.SLOT_CHEST)
+        if (chest != 0) {
+            rect(c, 0xFF2A2A2A, px - 1f, py + 29f, w + 2f, 22f)
+            rectI(c, Items.info(chest).color, px + 1f, py + 30f, w - 2f, 19f)
+            rect(c, 0x33FFFFFF, px + 4f, py + 32f, w - 8f, 4f)
+        }
+        val helm = bestArmor(Items.SLOT_HELM)
+        if (helm != 0) {
+            rect(c, 0xFF2A2A2A, px + 2f, py - 5f, 36f, 13f)
+            rectI(c, Items.info(helm).color, px + 3f, py - 4f, 34f, 11f)
+            rect(c, 0x33FFFFFF, px + 6f, py - 3f, 28f, 3f)
+        }
+
         // Item di tangan: pedang atau busur
         val sel = inventory.selectedId()
         val info = Items.info(sel)
@@ -1328,6 +1450,12 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
                 rect(c, 0xFF5B3A1E, px - 6f, py + 44f, 10f, 8f)
                 rectI(c, info.color, px - 40f, py + 42f, 34f, 6f)
             }
+        } else if (sel == Items.STAFF_CRYSTAL) {
+            // Tongkat: gagang kayu + kristal di ujung
+            val sx = if (d > 0) px + w + 4f else px - 10f
+            rect(c, 0xFF6B4423, sx, py + 18f, 6f, 46f)
+            rect(c, 0xFF7B1FA2, sx - 4f, py + 6f, 14f, 14f)
+            rect(c, 0xFFE1BEE7, sx - 1f, py + 9f, 6f, 6f)
         } else if (sel == Items.BOW) {
             val bx = if (d > 0) px + w + 8f else px - 14f
             rect(c, 0xFF6B4423, bx, py + 26f, 6f, 40f)

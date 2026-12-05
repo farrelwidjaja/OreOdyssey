@@ -69,6 +69,16 @@ class WorldMap(val width: Int = 720, val height: Int = 200) {
 
     companion object {
         const val BASE_SURFACE = 50
+
+        // Sebaran bijih per kedalaman (kedalaman = baris di bawah permukaan kolom).
+        // Tembaga = lapisan dangkal, kristal = gua kristal yang dalam, berlian = terdalam & dekat lava.
+        const val COPPER_SHALLOW_MAX = 55        // tembaga melimpah sampai kedalaman ini
+        const val COPPER_SHALLOW_CHANCE = 0.026f
+        const val COPPER_DEEP_CHANCE = 0.005f    // lebih dalam: tembaga jarang
+        const val CRYSTAL_MIN_DEPTH = 50         // kristal hanya di gua kristal sedalam ini
+        const val CRYSTAL_CHANCE = 0.05f
+        const val DIAMOND_LAVA_ROWS = 30         // gua lava di 30 baris terbawah dunia: berlian lebih sering
+        const val DIAMOND_LAVA_CHANCE = 0.008f
         private const val POND_RADIUS = 3
         private const val ARENA_FLOOR_DEPTH = 12   // lantai arena = height - 12
         private const val ARENA_PLATFORMS = 4
@@ -188,7 +198,7 @@ class WorldMap(val width: Int = 720, val height: Int = 200) {
                             if (rnd.nextFloat() < 0.22f) tile = Tiles.MOSS_STONE
                         }
                         UndergroundBiome.CRYSTAL_CAVE -> {
-                            if (rnd.nextFloat() < 0.045f) tile = Tiles.CRYSTAL
+                            if (wy - surfY >= CRYSTAL_MIN_DEPTH && rnd.nextFloat() < CRYSTAL_CHANCE) tile = Tiles.CRYSTAL
                         }
                         UndergroundBiome.LAVA_CAVERN -> {
                             if (rnd.nextFloat() < 0.03f) tile = Tiles.COAL
@@ -203,13 +213,16 @@ class WorldMap(val width: Int = 720, val height: Int = 200) {
                     val crystal = uBiome == UndergroundBiome.CRYSTAL_CAVE
                     val diamondChance = if (crystal) 0.005f else 0.002f
                     val goldChance = if (crystal) 0.015f else 0.007f
+                    val nearLava = uBiome == UndergroundBiome.LAVA_CAVERN && wy >= height - DIAMOND_LAVA_ROWS
+                    val copperChance = if (d <= COPPER_SHALLOW_MAX) COPPER_SHALLOW_CHANCE else COPPER_DEEP_CHANCE
 
                     val ore = when {
+                        nearLava && rnd.nextFloat() < DIAMOND_LAVA_CHANCE -> Tiles.DIAMOND
                         d > 105 && rnd.nextFloat() < diamondChance -> Tiles.DIAMOND
                         d > 65  && rnd.nextFloat() < goldChance    -> Tiles.GOLD
                         d > 35  && rnd.nextFloat() < 0.015f        -> Tiles.IRON
                         d > 12  && rnd.nextFloat() < 0.022f        -> Tiles.COAL
-                        d > 8   && rnd.nextFloat() < 0.020f        -> Tiles.COPPER
+                        d > 8   && rnd.nextFloat() < copperChance  -> Tiles.COPPER
                         else -> 0
                     }
                     if (ore != 0) tile = ore

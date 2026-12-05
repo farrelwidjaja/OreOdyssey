@@ -14,28 +14,40 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent">
 
+        <!-- Panel profil kiri atas (docs/screenshots/02_gameplay_surface.png). Tetap di bawah minimap
+             (minimap digambar GameView di pojok kiri atas). -->
         <LinearLayout
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="top|start"
             android:layout_marginStart="8dp"
             android:layout_marginTop="104dp"
-            android:background="#AA121526"
-            android:padding="6dp"
             android:orientation="vertical">
 
-            <!-- Avatar Karakter & HP Bar -->
+            <!-- Kartu profil: avatar, nama, bar HP -->
             <LinearLayout
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:background="@drawable/bg_hud_panel"
                 android:gravity="center_vertical"
-                android:orientation="horizontal">
+                android:orientation="horizontal"
+                android:paddingStart="8dp"
+                android:paddingTop="8dp"
+                android:paddingEnd="12dp"
+                android:paddingBottom="8dp">
 
-                <com.oreodyssey.game.ui.CharacterPreview
-                    android:id="@+id/charAvatar"
-                    android:layout_width="44dp"
-                    android:layout_height="44dp"
-                    android:layout_marginEnd="8dp" />
+                <FrameLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="10dp"
+                    android:background="@drawable/bg_hud_avatar"
+                    android:padding="2dp">
+
+                    <com.oreodyssey.game.ui.CharacterPreview
+                        android:id="@+id/charAvatar"
+                        android:layout_width="44dp"
+                        android:layout_height="44dp" />
+                </FrameLayout>
 
                 <LinearLayout
                     android:layout_width="wrap_content"
@@ -47,34 +59,40 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:textColor="#FFFFFF"
-                        android:textSize="12sp"
+                        android:textSize="13sp"
                         android:textStyle="bold" />
 
                     <ProgressBar
                         android:id="@+id/hpBar"
                         style="?android:attr/progressBarStyleHorizontal"
-                        android:layout_width="130dp"
+                        android:layout_width="150dp"
                         android:layout_height="10dp"
-                        android:layout_marginTop="2dp"
+                        android:layout_marginTop="3dp"
                         android:max="100"
                         android:progress="100"
-                        android:progressTint="#E53935" />
+                        android:progressDrawable="@drawable/hud_hp_bar" />
 
                     <TextView
                         android:id="@+id/tvHp"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:textColor="#FFCDD2"
+                        android:layout_marginTop="2dp"
+                        android:textColor="#C8CEDC"
                         android:textSize="11sp" />
                 </LinearLayout>
             </LinearLayout>
 
-            <!-- Indikator Kedalaman, Koin & Waktu -->
+            <!-- Strip info: kedalaman, koin, waktu -->
             <LinearLayout
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
-                android:orientation="horizontal">
+                android:background="@drawable/bg_hud_strip"
+                android:orientation="horizontal"
+                android:paddingStart="10dp"
+                android:paddingTop="4dp"
+                android:paddingEnd="10dp"
+                android:paddingBottom="4dp">
 
                 <TextView
                     android:id="@+id/tvDepth"
@@ -88,7 +106,7 @@
                     android:id="@+id/tvCoins"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="10dp"
+                    android:layout_marginStart="14dp"
                     android:text="🪙 100"
                     android:textColor="#FFD54F"
                     android:textSize="11sp" />
@@ -97,43 +115,51 @@
                     android:id="@+id/tvTime"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="10dp"
+                    android:layout_marginStart="14dp"
                     android:textColor="#FFE066"
                     android:textSize="11sp" />
             </LinearLayout>
 
-            <!-- Level & EXP (quest/Progress) -->
-            <TextView
-                android:id="@+id/tvLevel"
+            <!-- Level, EXP & misi aktif (quest/Progress) -->
+            <LinearLayout
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
-                android:shadowColor="#000000"
-                android:shadowRadius="3"
-                android:textColor="#FFFFFF"
-                android:textSize="12sp" />
+                android:background="@drawable/bg_hud_strip"
+                android:orientation="vertical"
+                android:paddingStart="10dp"
+                android:paddingTop="4dp"
+                android:paddingEnd="10dp"
+                android:paddingBottom="6dp">
 
-            <ProgressBar
-                android:id="@+id/expBar"
-                style="?android:attr/progressBarStyleHorizontal"
-                android:layout_width="150dp"
-                android:layout_height="8dp"
-                android:max="100"
-                android:progress="0"
-                android:progressTint="#4DD0E1" />
+                <TextView
+                    android:id="@+id/tvLevel"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:textColor="#FFFFFF"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
 
-            <!-- Stage & misi aktif -->
-            <TextView
-                android:id="@+id/tvMission"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:background="#88000000"
-                android:maxWidth="240dp"
-                android:padding="4dp"
-                android:textColor="#B2EBF2"
-                android:textSize="11sp"
-                android:visibility="gone" />
+                <ProgressBar
+                    android:id="@+id/expBar"
+                    style="?android:attr/progressBarStyleHorizontal"
+                    android:layout_width="150dp"
+                    android:layout_height="6dp"
+                    android:layout_marginTop="2dp"
+                    android:max="100"
+                    android:progress="0"
+                    android:progressDrawable="@drawable/hud_exp_bar" />
+
+                <TextView
+                    android:id="@+id/tvMission"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:maxWidth="240dp"
+                    android:textColor="#B2EBF2"
+                    android:textSize="11sp"
+                    android:visibility="gone" />
+            </LinearLayout>
         </LinearLayout>
 
         <!-- Banner pesan SISTEM (misi selesai, naik level, stage baru) -->
@@ -143,7 +169,7 @@
             android:layout_height="wrap_content"
             android:layout_gravity="top|center_horizontal"
             android:layout_marginTop="64dp"
-            android:background="#DD0B1030"
+            android:background="@drawable/bg_hud_panel"
             android:gravity="center"
             android:maxWidth="420dp"
             android:paddingStart="16dp"
@@ -164,35 +190,85 @@
             <Button
                 android:id="@+id/btnBag"
                 android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
+                android:layout_height="36dp"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/bg_hud_button"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp"
+                android:stateListAnimator="@null"
+                android:textColor="#FFFFFF"
+                android:textSize="13sp"
+                android:textStyle="bold"
                 android:text="TAS (B)" />
 
             <Button
                 android:id="@+id/btnMap"
                 android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
+                android:layout_height="36dp"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/bg_hud_button"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp"
+                android:stateListAnimator="@null"
+                android:textColor="#FFFFFF"
+                android:textSize="13sp"
+                android:textStyle="bold"
                 android:text="PETA (M)" />
 
             <!-- Masuk arena stage (muncul saat stage aktif punya arena) / kabur dari arena -->
             <Button
                 android:id="@+id/btnArena"
                 android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:backgroundTint="#7B1FA2"
+                android:layout_height="36dp"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/bg_hud_button_arena"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp"
+                android:stateListAnimator="@null"
+                android:textColor="#FFFFFF"
+                android:textSize="13sp"
+                android:textStyle="bold"
                 android:text="⚔ ARENA"
                 android:visibility="gone" />
 
             <Button
                 android:id="@+id/btnAudioSettingsHud"
                 android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
+                android:layout_height="36dp"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/bg_hud_button"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp"
+                android:stateListAnimator="@null"
+                android:textColor="#FFFFFF"
+                android:textSize="13sp"
+                android:textStyle="bold"
                 android:text="⚙️" />
 
+            <!-- Membuka menu jeda (pauseGame) -->
             <Button
                 android:id="@+id/btnPause"
                 android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="II" />
+                android:layout_height="36dp"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/bg_hud_button"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp"
+                android:stateListAnimator="@null"
+                android:textColor="#FFFFFF"
+                android:textSize="13sp"
+                android:textStyle="bold"
+                android:text="MENU" />
         </LinearLayout>
 
         <LinearLayout
@@ -206,6 +282,11 @@
                 android:id="@+id/btnLeft"
                 android:layout_width="64dp"
                 android:layout_height="64dp"
+                android:background="@drawable/bg_ctrl_square"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:stateListAnimator="@null"
+                android:textColor="#FFFFFF"
                 android:text="◀"
                 android:textSize="22sp" />
 
@@ -213,7 +294,12 @@
                 android:id="@+id/btnRight"
                 android:layout_width="64dp"
                 android:layout_height="64dp"
-                android:layout_marginStart="8dp"
+                android:layout_marginStart="10dp"
+                android:background="@drawable/bg_ctrl_square"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:stateListAnimator="@null"
+                android:textColor="#FFFFFF"
                 android:text="▶"
                 android:textSize="22sp" />
         </LinearLayout>
@@ -224,8 +310,30 @@
             android:layout_height="72dp"
             android:layout_gravity="bottom|end"
             android:layout_margin="12dp"
+            android:background="@drawable/bg_ctrl_circle"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:stateListAnimator="@null"
+            android:textColor="#FFFFFF"
             android:text="▲"
             android:textSize="26sp" />
+
+        <!-- SERANG: musuh terdekat di arah hadap, pakai senjata di tangan (keyboard: J / X) -->
+        <Button
+            android:id="@+id/btnAttack"
+            android:layout_width="64dp"
+            android:layout_height="64dp"
+            android:layout_gravity="bottom|end"
+            android:layout_marginEnd="94dp"
+            android:layout_marginBottom="16dp"
+            android:background="@drawable/bg_ctrl_attack"
+            android:contentDescription="Serang"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:stateListAnimator="@null"
+            android:text="⚔"
+            android:textColor="#FFFFFF"
+            android:textSize="24sp" />
 
         <LinearLayout
             android:id="@+id/hotbar"
@@ -287,41 +395,77 @@
                 android:id="@+id/btnSage"
                 android:layout_width="wrap_content"
                 android:layout_height="40dp"
-                android:text="💎 SAGE"
-                android:textSize="11sp"
-                android:backgroundTint="#AA5B3FBB"
-                android:textColor="#FFFFFF" />
+                android:background="@drawable/bg_sage_button"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:paddingStart="16dp"
+                android:paddingEnd="16dp"
+                android:stateListAnimator="@null"
+                android:text="💎 SAGE (AI)"
+                android:textColor="#FFFFFF"
+                android:textSize="13sp"
+                android:textStyle="bold" />
         </LinearLayout>
     </FrameLayout>
 
-    <!-- Dialog Crystal Sage: overlay di tengah layar -->
+    <!-- Dialog Crystal Sage: overlay di tengah layar (docs/screenshots/03_gameplay_cave_sage.png) -->
     <LinearLayout
         android:id="@+id/sageDialog"
-        android:layout_width="340dp"
+        android:layout_width="440dp"
         android:layout_height="wrap_content"
         android:layout_gravity="center"
-        android:background="#EE1A1040"
+        android:background="@drawable/bg_sage_dialog"
         android:orientation="vertical"
-        android:padding="20dp"
+        android:paddingStart="22dp"
+        android:paddingTop="16dp"
+        android:paddingEnd="22dp"
+        android:paddingBottom="16dp"
         android:visibility="gone">
 
-        <com.airbnb.lottie.LottieAnimationView
-            android:id="@+id/lottieSageDialog"
-            android:layout_width="56dp"
-            android:layout_height="56dp"
-            android:layout_gravity="center_horizontal"
-            app:lottie_rawRes="@raw/crystal_pulse"
-            app:lottie_autoPlay="true"
-            app:lottie_loop="true" />
-
-        <TextView
-            android:layout_width="wrap_content"
+        <!-- Judul + label model -->
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="✦ Crystal Sage ✦"
-            android:textColor="#C9B8FF"
-            android:textSize="16sp"
-            android:layout_gravity="center_horizontal"
-            android:layout_marginBottom="10dp" />
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <com.airbnb.lottie.LottieAnimationView
+                android:id="@+id/lottieSageDialog"
+                android:layout_width="30dp"
+                android:layout_height="30dp"
+                android:layout_marginEnd="6dp"
+                app:lottie_autoPlay="true"
+                app:lottie_loop="true"
+                app:lottie_rawRes="@raw/crystal_pulse" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Crystal Sage"
+                android:textColor="#D4C2FF"
+                android:textSize="18sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="14dp"
+                android:background="@drawable/bg_sage_chip"
+                android:paddingStart="8dp"
+                android:paddingTop="2dp"
+                android:paddingEnd="8dp"
+                android:paddingBottom="2dp"
+                android:text="✦ Google Gemini 1.5"
+                android:textColor="#E6DEFF"
+                android:textSize="11sp" />
+        </LinearLayout>
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginTop="10dp"
+            android:layout_marginBottom="12dp"
+            android:background="@drawable/bg_sage_divider" />
 
         <!-- Shimmer Skeleton Loading saat AI sedang memproses respons -->
         <com.facebook.shimmer.ShimmerFrameLayout
@@ -354,20 +498,44 @@
             android:id="@+id/tvSageResponse"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:textColor="#FFFFFF"
-            android:textSize="14sp"
             android:lineSpacingMultiplier="1.4"
-            android:text="Memuat..." />
-
-        <Button
-            android:id="@+id/btnSageClose"
-            android:layout_width="wrap_content"
-            android:layout_height="36dp"
-            android:layout_gravity="end"
-            android:layout_marginTop="14dp"
-            android:text="Tutup"
+            android:text="Memuat..."
             android:textColor="#FFFFFF"
-            android:backgroundTint="#5B3FBB" />
+            android:textSize="14sp" />
+
+        <!-- Status + tombol Tutup -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <!-- Status statis (tanpa logika): jawaban tetap ada walau offline (fallback lokal) -->
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="● Status: Siap membantu"
+                android:textColor="#69F0AE"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/btnSageClose"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:background="@drawable/bg_sage_close"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:paddingStart="22dp"
+                android:paddingEnd="22dp"
+                android:stateListAnimator="@null"
+                android:text="Tutup"
+                android:textAllCaps="false"
+                android:textColor="#FFFFFF"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+        </LinearLayout>
     </LinearLayout>
 
     <LinearLayout

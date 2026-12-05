@@ -33,7 +33,10 @@ import com.oreodyssey.game.core.GameState
 import com.oreodyssey.game.ui.CharacterPreview
 import com.oreodyssey.game.ui.TileRenderer
 import com.oreodyssey.game.core.GameView
+import com.oreodyssey.game.data.CloudAutoSync
+import com.oreodyssey.game.ui.ItemIcons
 import com.oreodyssey.game.data.CloudSaveManager
+import com.oreodyssey.game.data.CloudSavePayload
 import com.oreodyssey.game.data.Session
 import com.oreodyssey.game.data.Store
 import com.oreodyssey.game.data.SyncResolution
@@ -97,6 +100,7 @@ class MainActivity : AppCompatActivity(), GameView.Listener {
     private val recipeBtns = ArrayList<Button>()
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+    private val ICON_DP = 22                       // ukuran ikon piksel perlengkapan di slot & resep
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
 
     @SuppressLint("ClickableViewAccessibility")
@@ -167,6 +171,7 @@ class MainActivity : AppCompatActivity(), GameView.Listener {
         holdButton(findViewById(R.id.btnLeft)) { gameView.setLeft(it) }
         holdButton(findViewById(R.id.btnRight)) { gameView.setRight(it) }
         holdButton(findViewById(R.id.btnJump)) { gameView.setJump(it) }
+        holdButton(findViewById(R.id.btnAttack)) { gameView.setAttack(it) }
 
         findViewById<Button>(R.id.btnPause).setOnClickListener { gameView.pauseGame() }
         findViewById<Button>(R.id.btnBag).setOnClickListener { gameView.toggleBag() }
@@ -235,7 +240,11 @@ class MainActivity : AppCompatActivity(), GameView.Listener {
             when (gameView.state) {
                 GameState.PAUSE -> gameView.resumeGame()
                 GameState.GAME_OVER -> gameView.respawn()
-                else -> gameView.startGame(true)         // MENU: lanjut save jika ada
+                else -> {                                // MENU: lanjut save jika ada
+                    val localTs = gameView.saveFile?.lastModified() ?: 0L
+                    gameView.startGame(true)
+                    pullCloudIfNewer(localTs)            // akun Google: pakai data cloud bila lebih baru
+                }
             }
         }
         btnNew.setOnClickListener { gameView.saveFile?.delete(); gameView.startGame(false) }
@@ -246,6 +255,7 @@ class MainActivity : AppCompatActivity(), GameView.Listener {
         findViewById<Button>(R.id.btnCloudSync).setOnClickListener { doCloudSync() }
         btnExit.setOnClickListener {
             gameView.saveNow()
+            pushCloud(force = true)
             Session.accountId?.let { id ->
                 Session.profile?.coins = gameView.profile.coins
                 Store.saveProfile(this, id, gameView.profile)
@@ -309,6 +319,7 @@ class MainActivity : AppCompatActivity(), GameView.Listener {
             KeyEvent.KEYCODE_A, KeyEvent.KEYCODE_DPAD_LEFT -> { gameView.setLeft(down); return true }
             KeyEvent.KEYCODE_D, KeyEvent.KEYCODE_DPAD_RIGHT -> { gameView.setRight(down); return true }
             KeyEvent.KEYCODE_W, KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_DPAD_UP -> { gameView.setJump(down); return true }
+            KeyEvent.KEYCODE_J, KeyEvent.KEYCODE_X -> { gameView.setAttack(down); return true }   // SERANG
             KeyEvent.KEYCODE_B -> { if (first) gameView.toggleBag(); return true }
             KeyEvent.KEYCODE_M -> { if (first) gameView.toggleMap(); return true }
             KeyEvent.KEYCODE_ESCAPE -> {
@@ -355,14 +366,44 @@ class MainActivity : AppCompatActivity(), GameView.Listener {
             val result = CloudSaveManager.sync(this@MainActivity, localPayload)
             toast(result.message)
             if (result.resolution == SyncResolution.DOWNLOADED_CLOUD_TO_LOCAL && result.downloadedPayload != null) {
-                Session.profile = result.downloadedPayload.profile
-                gameView.applyCloudSave(result.downloadedPayload)
-                charAvatar.profile = result.downloadedPayload.profile
-                charAvatar.invalidate()
-                tvCoins.text = "🪙 ${result.downloadedPayload.profile.coins}"
-                tvBagCoins.text = "🪙 ${result.downloadedPayload.profile.coins}"
+                applyDownloaded(result.downloadedPayload)
             }
         }
+    }
+
+    /** Terapkan data cloud ke game & UI (dipakai sync manual dan sync otomatis). */
+    private fun applyDownloaded(p: CloudSavePayload) {
+        Session.profile = p.profile
+        gameView.applyCloudSave(p)
+        charAvatar.profile = p.profile
+        charAvatar.invalidate()
+        tvCoins.text = "🪙 ${p.profile.coins}"
+        tvBagCoins.text = "🪙 ${p.profile.coins}"
+    }
+
+    // ===================== Sinkron cloud otomatis (akun Google) =====================
+    /** Unggah state terbaru ke cloud. Berkala dibatasi 1x/menit; [force] untuk event penting & jeda. */
+    private fun pushCloud(force: Boolean) {
+        val id = Session.accountId ?: return
+        if (!CloudAutoSync.isEligible(id) || !::gameView.isInitialized) return
+        CloudAutoSync.push(this, CloudSaveManager.buildLocalPayload(id, gameView.profile, gameView), force)
+    }
+
+    /** Saat game dilanjutkan: pakai data cloud jika lebih baru dari save lokal ([localTs]). */
+    private fun pullCloudIfNewer(localTs: Long) {
+        val id = Session.accountId ?: return
+        if (!CloudAutoSync.isEligible(id)) return
+        lifecycleScope.launch {
+            val cloud = CloudAutoSync.pullIfNewer(this@MainActivity, id, localTs) ?: return@launch
+            Store.saveProfile(this@MainActivity, id, cloud.profile)
+            applyDownloaded(cloud)
+            gameView.saveNow()
+            toast("☁️ Data Cloud lebih baru dipulihkan ke perangkat ini.")
+        }
+    }
+
+    override fun onAutoSaved(important: Boolean) {
+        pushCloud(force = important)
     }
 
     // ===================== Audio Settings Dialog =====================
@@ -444,7 +485,9 @@ class MainActivity : AppCompatActivity(), GameView.Listener {
         tvTooltipName.text = info.name
         val stats = ArrayList<String>()
         if (info.damage > 0) stats.add("⚔️ Serangan +${info.damage}")
+        if (info.magic > 0) stats.add("✨ Sihir +${info.magic} (jeda ${Items.STAFF_COOLDOWN} dtk, tanpa amunisi)")
         if (info.shield > 0) stats.add("🛡️ Pertahanan +${info.shield}%")
+        if (info.armorHp > 0) stats.add("❤️ HP maks +${info.armorHp} (otomatis dipakai)")
         if (info.heal > 0) stats.add("❤️ Pulihkan +${info.heal} HP")
         if (info.placeable) stats.add("🧱 Dapat diletakkan")
         if (stats.isEmpty()) stats.add("📦 Bahan Kerajinan")
@@ -505,6 +548,9 @@ class MainActivity : AppCompatActivity(), GameView.Listener {
                 isAllCaps = false; textSize = 11f; gravity = Gravity.START or Gravity.CENTER_VERTICAL
                 val need = r.needs.joinToString(" + ") { "${it.second} ${Items.info(it.first).name}" }
                 text = "${Items.info(r.result).name} x${r.count}\n$need"
+                ItemIcons.drawable(resources, r.result, dp(ICON_DP))?.let {
+                    setCompoundDrawables(it, null, null, null); compoundDrawablePadding = dp(6)
+                }
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
                 setOnClickListener {
@@ -517,18 +563,27 @@ class MainActivity : AppCompatActivity(), GameView.Listener {
 
     private fun styleCell(b: Button, id: Int, n: Int, selected: Boolean) {
         val bg = GradientDrawable()
-        bg.cornerRadius = dp(6).toFloat()
-        if (n > 0) {
+        bg.cornerRadius = dp(10).toFloat()      // gaya slot: sudut membulat (docs/screenshots)
+        val icon = if (n > 0) ItemIcons.drawable(resources, id, dp(ICON_DP)) else null
+        if (n > 0 && icon != null) {
+            // Perlengkapan: ikon piksel di atas latar gelap senada warna bahan
+            val info = Items.info(id)
+            bg.setColor(ItemIcons.mix(info.color, 0xFF1E2230.toInt(), 0.72f))
+            b.text = if (n > 1) "${info.short} x$n" else info.short
+            b.setTextColor(Color.WHITE)
+        } else if (n > 0) {
             val info = Items.info(id)
             bg.setColor(info.color)
             b.text = "${info.short}\n$n"
             val lum = (Color.red(info.color) * 299 + Color.green(info.color) * 587 + Color.blue(info.color) * 114) / 1000
             b.setTextColor(if (lum > 140) Color.BLACK else Color.WHITE)
         } else {
-            bg.setColor(0xCC222222.toInt())
+            bg.setColor(0xE62E3140.toInt())     // slot kosong: slate gelap
             b.text = ""
         }
-        bg.setStroke(dp(if (selected) 3 else 1), if (selected) Color.WHITE else 0xFF000000.toInt())
+        b.setCompoundDrawables(null, icon, null, null)
+        // Slot terpilih: border emas; lainnya border gelap tipis
+        bg.setStroke(dp(if (selected) 3 else 1), if (selected) 0xFFFFE066.toInt() else 0xFF1A1D27.toInt())
         b.background = bg
     }
 
@@ -643,6 +698,7 @@ class MainActivity : AppCompatActivity(), GameView.Listener {
                 Session.profile?.coins = gameView.profile.coins
                 Store.saveProfile(this, id, gameView.profile)
             }
+            pushCloud(force = true)
         }
     }
 

@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Kartu login "melayang": bayangan lembut di bawah + cahaya ungu tipis berlapis + kartu.
+     Semua statis (tanpa elevation realtime) dan ikut ter-cache di hardware layer kartu,
+     jadi tidak menambah biaya saat bintang di belakangnya bergerak. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Bayangan lembut, sedikit turun ke bawah -->
+    <item android:top="3dp">
+        <shape android:shape="rectangle">
+            <solid android:color="#1F000000" />
+            <corners android:radius="24dp" />
+        </shape>
+    </item>
+    <item android:bottom="1dp" android:left="1dp" android:right="1dp" android:top="4dp">
+        <shape android:shape="rectangle">
+            <solid android:color="#26000000" />
+            <corners android:radius="23dp" />
+        </shape>
+    </item>
+    <!-- Cahaya ungu berlapis (makin dalam makin terang) -->
+    <item android:bottom="1dp" android:left="1dp" android:right="1dp" android:top="1dp">
+        <shape android:shape="rectangle">
+            <solid android:color="#00000000" />
+            <corners android:radius="23dp" />
+            <stroke android:width="1dp" android:color="#148B72FF" />
+        </shape>
+    </item>
+    <item android:bottom="2dp" android:left="2dp" android:right="2dp" android:top="2dp">
+        <shape android:shape="rectangle">
+            <solid android:color="#00000000" />
+            <corners android:radius="22dp" />
+            <stroke android:width="1dp" android:color="#228B72FF" />
+        </shape>
+    </item>
+    <item android:bottom="3dp" android:left="3dp" android:right="3dp" android:top="3dp">
+        <shape android:shape="rectangle">
+            <solid android:color="#00000000" />
+            <corners android:radius="21dp" />
+            <stroke android:width="1dp" android:color="#388B72FF" />
+        </shape>
+    </item>
+    <!-- Kartu -->
+    <item android:bottom="4dp" android:left="4dp" android:right="4dp" android:top="4dp">
+        <shape android:shape="rectangle">
+            <solid android:color="#232733" />
+            <corners android:radius="20dp" />
+            <stroke android:width="1dp" android:color="#4A5680" />
+        </shape>
+    </item>
+</layer-list>
