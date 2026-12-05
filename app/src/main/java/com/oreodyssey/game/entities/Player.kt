@@ -20,7 +20,7 @@ class Player : GameObject(0f, 0f, 40f, 88f) {
     var facing = 1
 
     fun respawn(world: WorldMap) {
-        val tx = world.width / 2
+        val tx = world.spawnColumn()           // tengah dunia, geser ke kolom kering terdekat
         x = tx * TILE_SIZE + (TILE_SIZE - width) / 2f
         y = world.surfaceY(tx) * TILE_SIZE - height - 1f
         vx = 0f; vy = 0f

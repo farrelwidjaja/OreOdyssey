@@ -94,8 +94,8 @@ Pemain yang malas crafting tetap bisa maju:
 | Stage | Nama                     | Ancaman utama                       | Gear yang disarankan |
 |-------|--------------------------|-------------------------------------|----------------------|
 | 1     | Tanah Asing              | Slime (tutorial)                    | Kayu                 |
-| 2     | Jejak di Bawah Tanah     | Monster gua, kedalaman              | Batu / Tembaga       |
-| 3     | Malam Para Penjaga       | Zombie, skeleton, kedalaman 40      | Tembaga / Besi       |
+| 2     | Jejak di Bawah Tanah     | Monster gua, laba-laba, kedalaman   | Batu / Tembaga       |
+| 3     | Malam Para Penjaga       | Zombie, skeleton, golem, kedalaman 40 | Tembaga / Besi       |
 | 4     | Pengintai dari Langit    | Alien Scout & Drone (Fase 2)        | Besi                 |
 | 5     | Sarang Logam             | Gelombang alien + mini-boss         | Besi / Emas          |
 | 6     | Gerbang Retak            | Alien elite                         | Emas / Berlian       |

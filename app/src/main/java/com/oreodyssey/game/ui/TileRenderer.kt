@@ -85,17 +85,14 @@ object TileRenderer {
                 tileRows[id] = row
             }
         }
+        // Hanya tile yang benar-benar ada di sheet Kenney. Sheet ini tidak punya batu/bijih/kayu
+        // yang cocok, jadi tile lain (STONE, ore, WOOD, LEAVES, PLANK, dll.) digambar oleh
+        // fallback primitif di GameView.drawTile(). Koordinat lama (0,1), (0,2), (3,1), (4,2), dst.
+        // menunjuk sprite yang salah (rumput, pasir, hati) sehingga dihapus.
         map(Tiles.GRASS, 0, 0)    // tanah + rumput atas
-        map(Tiles.DIRT, 0, 1)     // tanah coklat polos
-        map(Tiles.STONE, 0, 2)    // batu abu-abu
-        map(Tiles.PLANK, 0, 3)    // papan kayu
-        map(Tiles.WOOD, 3, 1)     // batang pohon coklat
-        map(Tiles.LEAVES, 3, 0)   // daun hijau
-        map(Tiles.COAL, 1, 2)     // batu + bercak hitam
-        map(Tiles.COPPER, 2, 2)   // batu + bercak oranye
-        map(Tiles.IRON, 3, 2)     // batu + bercak abu
-        map(Tiles.GOLD, 4, 2)     // batu + bercak kuning
-        map(Tiles.DIAMOND, 5, 2)  // batu + bercak biru
+        map(Tiles.DIRT, 4, 0)     // tanah coklat polos
+        map(Tiles.CACTUS, 7, 6)   // kaktus (latar transparan)
+        map(Tiles.MUSHROOM, 8, 6) // jamur merah (latar transparan)
     }
 
     /**

@@ -31,7 +31,7 @@ Berikut adalah dokumentasi tampilan antarmuka game pada berbagai kondisi permain
 
 ### 1. 🗺️ Procedural World Generation & Chunk Loading
 - **Simplex Noise (OpenSimplex2)**: Menghasilkan kontur tanah, bukit, jaringan gua bawah tanah, dan urat bijih tambang yang unik pada setiap seed baru.
-- **Sistem Grid Chunk 16×16 & LRU Cache**: Pemuatan blok berbasis chunk asinkron di background thread (`Dispatchers.Default`) dengan batas memori aman hingga 160 chunk aktif.
+- **Sistem Grid Chunk 16×16 & LRU Cache**: Terrain digenerate per chunk 16×16; area sekitar kamera disimpan di LRU cache (maks. 160 chunk). Data dunia utama tetap satu peta tile, jadi blok yang sudah ditambang atau dipasang tidak pernah kembali saat chunk dimuat ulang.
 - **Ragam Bioma Permukaan & Gua Bawah Tanah**:
   - *Permukaan*: Hutan lebat (*Forest*), Gurun berpasir (*Desert*), dan Tundra bersalju (*Tundra*).
   - *Bawah Tanah*: Gua Batu Standar, Gua Jamur Bercahaya (*Mushroom Grotto*), Gua Kristal Ungu (*Crystal Cave*), dan Gua Magma Panas (*Lava Cavern*).
@@ -59,7 +59,7 @@ Berikut adalah dokumentasi tampilan antarmuka game pada berbagai kondisi permain
 - **Pengaturan Audio Mandiri**: Dialog pengaturan audio dalam game dengan slider *SeekBar* terpisah untuk Master Volume, Musik BGM, dan Efek Suara (SFX).
 
 ### 6. ☁️ Cloud Save & Sinkronisasi
-- **Format Penyimpanan Kompak**: Serialisasi status inventori, koordinat pemain, profil karakter, dan dunia ke format JSON terkompresi.
+- **Format Penyimpanan Kompak**: Serialisasi profil karakter, koin, inventori, HP, dan progres cerita (level, EXP, stage, misi) ke format JSON.
 - **Resolusi Konflik Otomatis**: Mendeteksi versi penyimpanan terbaru berdasarkan stempel waktu (*timestamp*) antara penyimpanan lokal dan cloud.
 
 ### 7. 📖 Cerita, Misi & Progres Level
@@ -67,7 +67,7 @@ Berikut adalah dokumentasi tampilan antarmuka game pada berbagai kondisi permain
 - **3 Stage Cerita**: *Tanah Asing*, *Jejak di Bawah Tanah*, dan *Malam Para Penjaga*. Tiap stage berisi misi menambang, membuat item (crafting), mengalahkan monster, dan mencapai kedalaman tertentu.
 - **Level & EXP**: Menyelesaikan misi memberi EXP. Setiap naik level menambah **+10 HP maksimum** dan memulihkan HP penuh (level maks 50).
 - **HUD Progres**: Level, bar EXP, dan misi aktif tampil di panel kiri atas. Banner pesan muncul saat misi selesai, naik level, atau stage baru dimulai.
-- **Save Kompatibel**: Format save v2 menyimpan progres cerita; save lama (v1) tetap bisa dimuat dan mulai dari Stage 1.
+- **Save Kompatibel**: Format save v3 menyimpan progres cerita dan seed dunia; save lama (v1/v2) tetap bisa dimuat. Progres cerita juga ikut tersinkron lewat Cloud Save.
 - Rancangan lengkap ada di [`GAME_DESIGN.md`](GAME_DESIGN.md).
 
 ### 8. ⚡ Optimasi Performa & Zero-Allocation Object Pooling

@@ -48,7 +48,9 @@ object Stages {
                 Mission(MissionKind.MINE, "Tambang batu", 10, 30, ids = setOf(Tiles.STONE)),
                 Mission(MissionKind.MINE, "Tambang bijih tembaga", 5, 50, ids = setOf(Tiles.COPPER)),
                 Mission(MissionKind.CRAFT, "Buat Batang Tembaga", 2, 50, ids = setOf(Items.COPPER_BAR)),
-                Mission(MissionKind.KILL, "Kalahkan monster apa saja", 5, 60)
+                Mission(MissionKind.KILL, "Kalahkan monster apa saja", 5, 60),
+                // Ditambah di akhir agar indeks misi pada save lama tidak bergeser
+                Mission(MissionKind.KILL, "Kalahkan Laba-laba", 3, 40, monsters = setOf(MonsterType.SPIDER))
             )
         ),
         Stage(
@@ -62,7 +64,9 @@ object Stages {
                 Mission(MissionKind.CRAFT, "Buat perisai apa saja", 1, 60, ids = setOf(
                     Items.SHIELD_WOOD, Items.SHIELD_STONE, Items.SHIELD_COPPER,
                     Items.SHIELD_IRON, Items.SHIELD_GOLD, Items.SHIELD_DIAMOND)),
-                Mission(MissionKind.DEPTH, "Turun ke kedalaman", 40, 80)
+                Mission(MissionKind.DEPTH, "Turun ke kedalaman", 40, 80),
+                // Golem Batu hanya muncul di kedalaman > 35, jadi setelah misi kedalaman 40
+                Mission(MissionKind.KILL, "Kalahkan Golem Batu", 1, 80, monsters = setOf(MonsterType.GOLEM))
             )
         )
         // Stage 4-7 (alien & Komandan Alien) menyusul di Fase 2 dan Fase 5.

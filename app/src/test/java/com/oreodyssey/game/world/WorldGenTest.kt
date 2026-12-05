@@ -115,6 +115,77 @@ class WorldGenTest {
     }
 
     @Test
+    fun testWholeWorldGeneratedNotOnlySpawn() {
+        val world = WorldMap(320, 160)
+        world.generate(4242L)
+        // Kolom jauh dari spawn harus sudah punya tanah padat di bawah permukaan
+        for (x in listOf(5, 40, 300)) {
+            val s = world.surfaceY(x)
+            assertTrue("Kolom $x harus padat tepat di bawah permukaan", world.isSolid(x, s + 1))
+        }
+    }
+
+    @Test
+    fun testMinedTileSurvivesChunkEvictionAndReload() {
+        val world = WorldMap(320, 160)
+        world.generate(777L)
+        // Cari tile padat jauh di bawah tanah, lalu "tambang"
+        val x = 30
+        var y = world.surfaceY(x) + 20
+        while (!world.isSolid(x, y)) y++
+        world.set(x, y, Tiles.AIR)
+
+        // Muat seluruh dunia lewat cache kecil (160 chunk) -> chunk lama pasti ter-evict & dimuat ulang
+        repeat(2) { world.requestChunks(0, world.chunkCols - 1, 0, world.chunkRows - 1) }
+        assertEquals("Tile hasil tambang tidak boleh muncul lagi", Tiles.AIR, world.get(x, y))
+        // Chunk target sudah ter-evict oleh sapuan di atas: muat ulang dari dunia
+        world.requestChunks(x / Chunk.SIZE, x / Chunk.SIZE, y / Chunk.SIZE, y / Chunk.SIZE)
+        val chunk = world.getChunk(x / Chunk.SIZE, y / Chunk.SIZE)
+        assertNotNull(chunk)
+        assertEquals(Tiles.AIR, chunk!!.getLocal(x % Chunk.SIZE, y % Chunk.SIZE).toInt())
+    }
+
+    @Test
+    fun testSaveLoadKeepsTilesAndBiomes() {
+        val world = WorldMap(320, 160)
+        world.generate(31337L)
+        world.set(150, world.surfaceY(150) + 12, Tiles.AIR)
+
+        val bytes = java.io.ByteArrayOutputStream()
+        java.io.DataOutputStream(bytes).use { world.write(it) }
+
+        val loaded = WorldMap(320, 160)
+        assertTrue(loaded.read(java.io.DataInputStream(java.io.ByteArrayInputStream(bytes.toByteArray()))))
+        loaded.restoreSeed(world.currentSeed)
+        loaded.requestChunks(0, loaded.chunkCols - 1, 0, loaded.chunkRows - 1)
+
+        for (x in 0 until 320) for (y in 0 until 160) {
+            if (loaded.get(x, y) != world.get(x, y)) throw AssertionError("Tile ($x,$y) berubah setelah load")
+        }
+        assertEquals(Biome.DESERT, loaded.getBiome(10))
+        assertEquals(Biome.TUNDRA, loaded.getBiome(310))
+        assertEquals(world.getUndergroundBiome(100, 120), loaded.getUndergroundBiome(100, 120))
+    }
+
+    @Test
+    fun testPondsAreShallowAndSpawnIsDry() {
+        for (seed in 1L..20L) {
+            val world = WorldMap()
+            world.generate(seed)
+            var waterCols = 0
+            for (x in 0 until world.width) {
+                val s = world.surfaceY(x)
+                if (world.get(x, s) == Tiles.WATER) {
+                    waterCols++
+                    assertTrue("Genangan hanya 1 blok (seed $seed, x $x)", world.isSolid(x, s + 1))
+                }
+            }
+            assertTrue("Air tidak boleh membanjiri hutan (seed $seed: $waterCols kolom)", waterCols < world.width / 8)
+            assertTrue("Spawn harus kering (seed $seed)", world.isDrySpawn(world.spawnColumn()))
+        }
+    }
+
+    @Test
     fun testTileAndItemIdCollisionAndRegistration() {
         // Pastikan tidak ada bentrokan ID antara Tiles dan Items
         assertTrue("Lava ID harus berbeda dari Copper Bar", Tiles.LAVA != com.oreodyssey.game.entities.Items.COPPER_BAR)

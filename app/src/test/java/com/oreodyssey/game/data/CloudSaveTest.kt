@@ -4,6 +4,7 @@ package com.oreodyssey.game.data
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CloudSaveTest {
@@ -54,6 +55,22 @@ class CloudSaveTest {
         assertEquals(15, parsedPayload.invCounts[0])
         assertEquals(2, parsedPayload.invCounts[1])
         assertEquals(125.0f, parsedPayload.dayTime, 0.001f)
+    }
+
+    @Test
+    fun testQuestProgressRoundTripAndLegacyPayload() {
+        val profile = Profile("Alex", false, 0, 0, 0, 0, 0)
+        val prog = intArrayOf(4, 35, 1, 2, 3)   // level, exp, stage, misi, hitungan
+        val withProgress = CloudSavePayload(accountId = "u:alex", timestamp = 1L, profile = profile, progress = prog)
+        val parsed = CloudSavePayload.fromJson(withProgress.toJson())
+        assertNotNull(parsed)
+        assertTrue("Progres cerita harus ikut tersinkron", prog.contentEquals(parsed!!.progress))
+
+        // JSON versi lama tanpa field "progress" -> progres kosong (lokal tidak ditimpa)
+        val legacy = org.json.JSONObject(withProgress.toJson()).apply { remove("progress") }.toString()
+        val parsedLegacy = CloudSavePayload.fromJson(legacy)
+        assertNotNull(parsedLegacy)
+        assertEquals(0, parsedLegacy!!.progress.size)
     }
 
     @Test

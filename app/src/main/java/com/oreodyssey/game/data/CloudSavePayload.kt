@@ -6,7 +6,8 @@ import org.json.JSONObject
 
 /**
  * Model data serialisasi untuk menyimpan dan menyinkronkan progres pemain ke Cloud.
- * Mencakup profil, koin, posisi pemain, isi tas (inventory), dan waktu dunia.
+ * Mencakup profil, koin, posisi pemain, isi tas (inventory), waktu dunia,
+ * dan progres cerita (level, EXP, stage, misi; format sama dengan quest/Progress.snapshot()).
  */
 data class CloudSavePayload(
     val accountId: String,
@@ -18,13 +19,15 @@ data class CloudSavePayload(
     val invIds: IntArray = IntArray(24) { 0 },
     val invCounts: IntArray = IntArray(24) { 0 },
     val invSelected: Int = 0,
-    val dayTime: Float = 0f
+    val dayTime: Float = 0f,
+    /** Kosong = payload lama tanpa progres cerita (progres lokal dibiarkan). */
+    val progress: IntArray = IntArray(0)
 ) {
     fun toJson(): String {
         val root = JSONObject()
         root.put("accountId", accountId)
         root.put("timestamp", timestamp)
-        root.put("version", 1)
+        root.put("version", 2)
 
         val prof = JSONObject()
         prof.put("nick", profile.nick)
@@ -54,6 +57,10 @@ data class CloudSavePayload(
         root.put("inventory", inv)
 
         root.put("dayTime", dayTime.toDouble())
+
+        val progArr = JSONArray()
+        for (v in progress) progArr.put(v)
+        root.put("progress", progArr)
         return root.toString()
     }
 
@@ -72,6 +79,7 @@ data class CloudSavePayload(
         if (!invCounts.contentEquals(other.invCounts)) return false
         if (invSelected != other.invSelected) return false
         if (dayTime != other.dayTime) return false
+        if (!progress.contentEquals(other.progress)) return false
         return true
     }
 
@@ -86,6 +94,7 @@ data class CloudSavePayload(
         result = 31 * result + invCounts.contentHashCode()
         result = 31 * result + invSelected
         result = 31 * result + dayTime.hashCode()
+        result = 31 * result + progress.contentHashCode()
         return result
     }
 
@@ -120,6 +129,9 @@ data class CloudSavePayload(
                 val invCounts = IntArray(24) { idx -> cntsArr?.optInt(idx, 0) ?: 0 }
                 val invSelected = invObj?.optInt("selected", 0) ?: 0
                 val dayTime = root.optDouble("dayTime", 0.0).toFloat()
+                val progArr = root.optJSONArray("progress")
+                val progress = if (progArr == null || progArr.length() > 64) IntArray(0)
+                    else IntArray(progArr.length()) { idx -> progArr.optInt(idx, 0) }
 
                 CloudSavePayload(
                     accountId = accountId,
@@ -131,7 +143,8 @@ data class CloudSavePayload(
                     invIds = invIds,
                     invCounts = invCounts,
                     invSelected = invSelected,
-                    dayTime = dayTime
+                    dayTime = dayTime,
+                    progress = progress
                 )
             } catch (e: Exception) {
                 null

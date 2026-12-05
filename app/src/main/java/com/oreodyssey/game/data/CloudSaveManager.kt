@@ -62,7 +62,8 @@ object CloudSaveManager {
             playerHealth = gameView.playerHealth,
             invIds = inv.ids.copyOf(),
             invCounts = inv.counts.copyOf(),
-            invSelected = inv.selected
+            invSelected = inv.selected,
+            progress = gameView.progressSnapshot
         )
     }
 

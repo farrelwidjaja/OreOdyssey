@@ -1,13 +1,8 @@
 // app/src/main/java/com/oreodyssey/game/world/WorldMap.kt
 package com.oreodyssey.game.world
 
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
 import java.io.DataInputStream
 import java.io.DataOutputStream
-import java.util.Collections
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.random.Random
@@ -60,17 +55,22 @@ class WorldMap(val width: Int = 720, val height: Int = 200) {
     val explored = Array(width) { ByteArray(height) }
     val biome = Array(width) { Biome.FOREST }
 
-    // Sistem Grid Chunk 16x16
+    // Sistem Grid Chunk 16x16.
+    // `tiles` adalah satu-satunya sumber kebenaran dunia (ikut disimpan di save).
+    // Chunk di LRU cache hanya salinan 16x16 dari `tiles` untuk area sekitar kamera,
+    // sehingga chunk yang ter-evict lalu dimuat ulang TIDAK pernah menimpa hasil tambang.
     val chunkCols = (width + Chunk.SIZE - 1) / Chunk.SIZE
     val chunkRows = (height + Chunk.SIZE - 1) / Chunk.SIZE
     val chunkCache = ChunkLruCache(maxSize = 160)
 
-    private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
-    private val pendingChunks = Collections.synchronizedSet(HashSet<Long>())
+    /** Seed dunia aktif. Disimpan di save (v3) agar bioma bawah tanah konsisten setelah load. */
     var currentSeed: Long = 0L
         private set
 
-    companion object { const val BASE_SURFACE = 50 }
+    companion object {
+        const val BASE_SURFACE = 50
+        private const val POND_RADIUS = 3
+    }
 
     /**
      * Menentukan bioma bawah tanah menggunakan sampling Simplex Noise 2D.
@@ -99,8 +99,9 @@ class WorldMap(val width: Int = 720, val height: Int = 200) {
     }
 
     /**
-     * Meminta / memuat sekumpulan chunk di viewport kamera + buffer margin
-     * secara asynchronous menggunakan Dispatchers.Default (background thread).
+     * Memuat chunk di viewport kamera + buffer margin ke LRU cache.
+     * Chunk yang belum ada di cache disalin dari `tiles` (256 byte, murah), bukan
+     * digenerate ulang dari noise. Dipanggil dari render di dalam lock GameView.
      */
     fun requestChunks(minCx: Int, maxCx: Int, minCy: Int, maxCy: Int) {
         val cMinX = minCx.coerceIn(0, chunkCols - 1)
@@ -111,25 +112,33 @@ class WorldMap(val width: Int = 720, val height: Int = 200) {
         for (cx in cMinX..cMaxX) {
             for (cy in cMinY..cMaxY) {
                 val key = Chunk.chunkKey(cx, cy)
-                if (chunkCache.get(key) == null && !pendingChunks.contains(key)) {
-                    pendingChunks.add(key)
-                    scope.launch(Dispatchers.Default) {
-                        try {
-                            val chunk = Chunk(cx, cy)
-                            generateChunkData(chunk, currentSeed)
-                            chunkCache.put(key, chunk)
-                        } finally {
-                            pendingChunks.remove(key)
-                        }
-                    }
-                }
+                if (chunkCache.get(key) == null) chunkCache.put(key, chunkFromWorld(cx, cy))
             }
         }
+    }
+
+    /** Salin isi `tiles` ke sebuah Chunk 16x16. */
+    private fun chunkFromWorld(cx: Int, cy: Int): Chunk {
+        val chunk = Chunk(cx, cy)
+        val startWx = cx * Chunk.SIZE
+        val startWy = cy * Chunk.SIZE
+        for (lx in 0 until Chunk.SIZE) {
+            val wx = startWx + lx
+            if (wx !in 0 until width) continue
+            for (ly in 0 until Chunk.SIZE) {
+                val wy = startWy + ly
+                if (wy in 0 until height) chunk.setLocal(lx, ly, tiles[wx][wy])
+            }
+        }
+        chunk.isGenerated = true
+        return chunk
     }
 
     /**
      * Komputasi prosedural data tile untuk satu unit Chunk (16x16 blok).
      * Menerapkan Simplex Noise, sebaran bijih, gua, dan variasi bioma bawah tanah.
+     * Fungsi murni: hanya mengisi `chunk`, tidak menyentuh `tiles` dunia.
+     * Hanya dipakai saat membuat dunia baru (lihat generate()).
      */
     fun generateChunkData(chunk: Chunk, seed: Long) {
         val rnd = Random(seed xor ((chunk.cx.toLong() shl 16) or (chunk.cy.toLong() and 0xFFFFL)))
@@ -166,9 +175,12 @@ class WorldMap(val width: Int = 720, val height: Int = 200) {
                     else           -> Tiles.STONE
                 }
 
+                // Bioma bawah tanah dihitung sekali per tile. Langkah 2-4 hanya berlaku
+                // di bawah lapisan batu (tile dasar STONE), jadi tile lain tidak perlu sampel noise.
+                val uBiome = if (tile == Tiles.STONE) getUndergroundBiome(wx, wy) else UndergroundBiome.STANDARD_CAVE
+
                 // 2) Underground Biome Tile Adjustments
                 if (tile == Tiles.STONE) {
-                    val uBiome = getUndergroundBiome(wx, wy)
                     when (uBiome) {
                         UndergroundBiome.MUSHROOM_GROTTO -> {
                             if (rnd.nextFloat() < 0.22f) tile = Tiles.MOSS_STONE
@@ -186,9 +198,9 @@ class WorldMap(val width: Int = 720, val height: Int = 200) {
                 // 3) Sebaran Bijih Berdasarkan Kedalaman
                 if (tile == Tiles.STONE || tile == Tiles.MOSS_STONE) {
                     val d = wy - surfY
-                    val uBiome = getUndergroundBiome(wx, wy)
-                    val diamondChance = if (uBiome == UndergroundBiome.CRYSTAL_CAVE) 0.005f else 0.002f
-                    val goldChance = if (uBiome == UndergroundBiome.CRYSTAL_CAVE) 0.015f else 0.007f
+                    val crystal = uBiome == UndergroundBiome.CRYSTAL_CAVE
+                    val diamondChance = if (crystal) 0.005f else 0.002f
+                    val goldChance = if (crystal) 0.015f else 0.007f
 
                     val ore = when {
                         d > 105 && rnd.nextFloat() < diamondChance -> Tiles.DIAMOND
@@ -207,7 +219,6 @@ class WorldMap(val width: Int = 720, val height: Int = 200) {
                     val ny = wy.toDouble() / 50.0
                     val cn = SimplexNoise.noise2(seed + 999L, nx, ny)
                     if (cn > 0.20f) {
-                        val uBiome = getUndergroundBiome(wx, wy)
                         tile = when {
                             // Kantung lava di dasar gua lava
                             uBiome == UndergroundBiome.LAVA_CAVERN && wy > surfY + 40 && wy > height - 18 && cn > 0.32f ->
@@ -218,23 +229,13 @@ class WorldMap(val width: Int = 720, val height: Int = 200) {
                 }
 
                 chunk.setLocal(lx, ly, tile.toByte())
-                // Sinkronkan ke backing array dunia
-                if (tiles[wx][wy].toInt() == 0 || tiles[wx][wy].toInt() == Tiles.STONE) {
-                    tiles[wx][wy] = tile.toByte()
-                }
             }
         }
         chunk.isGenerated = true
     }
 
-    fun generate(seed: Long) {
-        currentSeed = seed
-        val rnd = Random(seed)
-        for (row in explored) row.fill(0)
-        chunkCache.clear()
-        pendingChunks.clear()
-
-        // ── 1) Tentukan Biome Permukaan per Kolom ─────────────────────────────
+    /** Biome permukaan hanya bergantung pada posisi x, jadi bisa dihitung ulang setelah load. */
+    private fun computeBiomes() {
         for (x in 0 until width) {
             biome[x] = when {
                 x < width / 4     -> Biome.DESERT
@@ -242,6 +243,16 @@ class WorldMap(val width: Int = 720, val height: Int = 200) {
                 else              -> Biome.FOREST
             }
         }
+    }
+
+    fun generate(seed: Long) {
+        currentSeed = seed
+        val rnd = Random(seed)
+        for (row in explored) row.fill(0)
+        chunkCache.clear()
+
+        // ── 1) Tentukan Biome Permukaan per Kolom ─────────────────────────────
+        computeBiomes()
 
         // ── 2) Heightmap Permukaan (Multi-Octave Simplex Noise) ────────────────
         for (x in 0 until width) {
@@ -256,31 +267,36 @@ class WorldMap(val width: Int = 720, val height: Int = 200) {
             surface[x] = h
         }
 
-        // ── 3) Pre-generate area spawn pemain secara synchronous ──────────────
-        // Area tengah (width / 2) agar pemain langsung berdiri di atas tanah solid
-        val spawnCx = (width / 2) / Chunk.SIZE
-        for (cx in (spawnCx - 4)..(spawnCx + 4)) {
-            for (cy in 0..7) {
-                if (cx in 0 until chunkCols && cy in 0 until chunkRows) {
-                    val key = Chunk.chunkKey(cx, cy)
-                    val chunk = Chunk(cx, cy)
-                    generateChunkData(chunk, seed)
-                    chunkCache.put(key, chunk)
+        // ── 3) Terrain dasar seluruh dunia, chunk demi chunk (synchronous) ─────
+        // Harus selesai SEBELUM langkah 4-7: air, gua cacing, peti, dan pohon
+        // ditulis di atas terrain ini dan tidak boleh tertimpa lagi.
+        for (cx in 0 until chunkCols) {
+            for (cy in 0 until chunkRows) {
+                val chunk = Chunk(cx, cy)
+                generateChunkData(chunk, seed)
+                for (lx in 0 until Chunk.SIZE) {
+                    val wx = cx * Chunk.SIZE + lx
+                    if (wx !in 0 until width) continue
+                    for (ly in 0 until Chunk.SIZE) {
+                        val wy = cy * Chunk.SIZE + ly
+                        if (wy in 0 until height) tiles[wx][wy] = chunk.getLocal(lx, ly)
+                    }
                 }
             }
         }
 
         // ── 4) Genangan Air Cekungan di Hutan ──────────────────────────────────
+        // Hanya cekungan asli: ada tanah lebih tinggi di kiri DAN kanan (radius 3 kolom).
+        // Tanah datar tidak lagi berubah jadi danau. Genangan sedalam 1 blok (bisa diseberangi).
+        val pond = BooleanArray(width)
         for (x in width / 4 until width * 3 / 4) {
+            if (biome[x] != Biome.FOREST) continue
             val s = surface[x]
-            val leftH  = if (x > 0) surface[x - 1] else s
-            val rightH = if (x < width - 1) surface[x + 1] else s
-            if (s >= leftH && s >= rightH && biome[x] == Biome.FOREST) {
-                for (depth in 0..2) {
-                    if (s + depth < height) set(x, s + depth, Tiles.WATER)
-                }
-            }
+            val higherLeft  = (1..POND_RADIUS).any { d -> x - d >= 0 && surface[x - d] < s }
+            val higherRight = (1..POND_RADIUS).any { d -> x + d < width && surface[x + d] < s }
+            pond[x] = higherLeft && higherRight
         }
+        for (x in 0 until width) if (pond[x]) set(x, surface[x], Tiles.WATER)
 
         // ── 5) Worm Caves Tambahan ───────────────────────────────────────────
         repeat(50) {
@@ -297,7 +313,16 @@ class WorldMap(val width: Int = 720, val height: Int = 200) {
             }
         }
 
-        // ── 6) Peti Harta Karun di Gua ────────────────────────────────────────
+        // ── 6a) Jamur di Lantai Gua (lebih rimbun di Gua Jamur) ─────────────────
+        for (x in 1 until width - 1) {
+            for (y in BASE_SURFACE + 15 until height - 2) {
+                if (get(x, y) != Tiles.AIR || !isSolid(x, y + 1)) continue
+                val p = if (getUndergroundBiome(x, y) == UndergroundBiome.MUSHROOM_GROTTO) 0.06f else 0.012f
+                if (rnd.nextFloat() < p) set(x, y, Tiles.MUSHROOM)
+            }
+        }
+
+        // ── 6b) Peti Harta Karun di Gua ───────────────────────────────────────
         var chestsPlaced = 0
         for (attempt in 0 until 500) {
             if (chestsPlaced >= 30) break
@@ -312,19 +337,9 @@ class WorldMap(val width: Int = 720, val height: Int = 200) {
         // ── 7) Vegetasi Permukaan (Pohon, Kaktus) ─────────────────────────────
         growVegetation(rnd)
 
-        // ── 8) Background Asynchronous Generation untuk Sisa Dunia ────────────
-        scope.launch(Dispatchers.Default) {
-            for (cx in 0 until chunkCols) {
-                for (cy in 0 until chunkRows) {
-                    val key = Chunk.chunkKey(cx, cy)
-                    if (chunkCache.get(key) == null) {
-                        val chunk = Chunk(cx, cy)
-                        generateChunkData(chunk, seed)
-                        chunkCache.put(key, chunk)
-                    }
-                }
-            }
-        }
+        // ── 8) Isi cache awal di sekitar spawn (tengah dunia) ─────────────────
+        val spawnCx = (width / 2) / Chunk.SIZE
+        requestChunks(spawnCx - 4, spawnCx + 4, 0, 7)
     }
 
     private fun growVegetation(rnd: Random) {
@@ -417,6 +432,22 @@ class WorldMap(val width: Int = 720, val height: Int = 200) {
     }
 
     fun surfaceY(x: Int) = surface[x.coerceIn(0, width - 1)]
+
+    /** Kolom aman untuk spawn: permukaan padat (bukan air) dan tidak ada bahaya tepat di atasnya. */
+    fun isDrySpawn(x: Int): Boolean {
+        val s = surfaceY(x)
+        return isSolid(x, s) && !isDamaging(x, s - 1) && !isDamaging(x, s - 2)
+    }
+
+    /** Kolom spawn kering terdekat dari tengah dunia. */
+    fun spawnColumn(): Int {
+        val mid = width / 2
+        for (d in 0 until width / 2) {
+            if (isDrySpawn(mid + d)) return mid + d
+            if (mid - d >= 0 && isDrySpawn(mid - d)) return mid - d
+        }
+        return mid
+    }
     fun getBiome(x: Int) = biome[x.coerceIn(0, width - 1)]
 
     fun tileCopy(x: Int): ByteArray = tiles[x].copyOf()
@@ -433,7 +464,11 @@ class WorldMap(val width: Int = 720, val height: Int = 200) {
         if (inp.readInt() != width || inp.readInt() != height) return false
         for (x in 0 until width) { inp.readFully(tiles[x]); inp.readFully(explored[x]) }
         for (x in 0 until width) surface[x] = inp.readInt()
+        computeBiomes()
         chunkCache.clear()
         return true
     }
+
+    /** Pulihkan seed dunia dari save (v3+). Save lama tanpa seed tetap jalan; hanya bioma bawah tanah yang dihitung dari seed 0. */
+    fun restoreSeed(seed: Long) { currentSeed = seed }
 }

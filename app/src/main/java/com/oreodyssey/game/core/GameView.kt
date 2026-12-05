@@ -78,7 +78,7 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
         private const val MINI_W = 60               // minimap menampilkan 60 x 36 tile
         private const val MINI_H = 36
         private const val FOG = 0xFF05060A.toInt()
-        private const val SAVE_VERSION = 2          // v2 = + progres cerita
+        private const val SAVE_VERSION = 3          // v2 = + progres cerita, v3 = + seed dunia
     }
 
     var listener: Listener? = null
@@ -94,6 +94,8 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
     // ── Property untuk AI Companion payload ──────────────────────────────
     val playerHealth: Int get() = synchronized(lock) { player.health }
     val playerMaxHealth: Int get() = synchronized(lock) { player.maxHealth }
+    /** Progres cerita untuk cloud save (format quest/Progress.snapshot()). */
+    val progressSnapshot: IntArray get() = synchronized(lock) { progress.snapshot() }
 
     val playerDepth: Int get() = synchronized(lock) {
         val ptx = (player.centerX / TILE_SIZE).toInt()
@@ -272,11 +274,14 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
                 }
             }
             inventory.selected = payload.invSelected.coerceIn(0, Inventory.HOTBAR - 1)
+            // Payload lama (tanpa progres) tidak menghapus progres lokal
+            if (payload.progress.isNotEmpty()) progress.restore(payload.progress)
+            applyLevelStats(healOnLevelUp = false)
             if (payload.playerHealth > 0) {
                 player.health = payload.playerHealth.coerceAtMost(player.maxHealth)
             }
         }
-        notifyState(); notifyHud(); notifyInv()
+        notifyState(); notifyHud(); notifyInv(); notifyProgress()
     }
     fun toggleBag() {
         if (state == GameState.PLAYING) setState(GameState.BAG)
@@ -438,7 +443,8 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
         val px: Float, val py: Float, val health: Int,
         val invIds: IntArray, val invCounts: IntArray, val invSelected: Int,
         val dayTime: Float,
-        val progress: IntArray
+        val progress: IntArray,
+        val seed: Long
     )
 
     /** Ambil snapshot cepat di dalam lock (<0.5ms), lalu tulis ke disk di IO thread (non-blocking). */
@@ -456,7 +462,8 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
                 invCounts = inventory.counts.copyOf(),
                 invSelected = inventory.selected,
                 dayTime = dayTime,
-                progress = progress.snapshot()
+                progress = progress.snapshot(),
+                seed = world.currentSeed
             )
         }
         // Tulis ke disk di background — tidak memblokir game thread
@@ -475,6 +482,8 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
                     // v2: progres cerita (stage, misi, EXP, level)
                     out.writeInt(snap.progress.size)
                     for (v in snap.progress) out.writeInt(v)
+                    // v3: seed dunia (bioma bawah tanah konsisten setelah load)
+                    out.writeLong(snap.seed)
                 }
                 tmp.renameTo(f)
             } catch (_: Exception) {}
@@ -498,6 +507,7 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
                 if (n !in 0..64) return@use false
                 progress.restore(IntArray(n) { inp.readInt() })
             } else progress.reset()
+            world.restoreSeed(if (version >= 3) inp.readLong() else 0L)
             applyLevelStats(healOnLevelUp = false)
             invuln = 1f
             true
@@ -517,7 +527,7 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
         player.update(dt, world, dir, wantJump)
         reveal()
 
-        // Cek bahaya lingkungan (kaktus, lava, air)
+        // Cek bahaya lingkungan (kaktus, lava). Air ditangani terpisah: hanya tenggelam yang melukai.
         val minTx = (player.x / TILE_SIZE).toInt()
         val maxTx = ((player.x + player.width) / TILE_SIZE).toInt()
         val minTy = (player.y / TILE_SIZE).toInt()
@@ -527,6 +537,7 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
                 if (tx in 0 until world.width && ty in 0 until world.height &&
                     player.overlapsTile(tx, ty) && world.isDamaging(tx, ty)) {
                     val tile = world.get(tx, ty)
+                    if (tile == Tiles.WATER) continue
                     val hazardDmg = when (tile) {
                         Tiles.LAVA -> 25
                         Tiles.CACTUS -> 8
@@ -536,6 +547,10 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
                 }
             }
         }
+        // Tenggelam: kepala pemain berada di dalam air
+        val headTx = (player.centerX / TILE_SIZE).toInt()
+        val headTy = ((player.y + 8f) / TILE_SIZE).toInt()
+        if (world.get(headTx, headTy) == Tiles.WATER) hurtPlayer(4)
 
         val light = daylight()
         val night = light < 0.4f
