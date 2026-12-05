@@ -65,7 +65,7 @@ Dunia asing terasa sepi di awal, lalu makin "hidup" seiring pemain makin kuat.
   **bonus EXP** dan membuka stage berikutnya.
 
 ### 2.2 EXP & Level
-- EXP untuk naik dari level `L` ke `L+1`: `60 + (L - 1) * 40`.
+- EXP untuk naik dari level `L` ke `L+1`: `round(100 * L^1.5)` → 100, 283, 520, 800, … (target: ±1 level per stage di awal game).
 - Level maksimum: 50.
 - Bonus level (dasar): **HP maksimum +10 per level** (HP dasar 100). Naik level
   memulihkan HP penuh.
@@ -120,7 +120,7 @@ HP & damage musuh naik per stage. Boss punya beberapa fase serangan.
 Aturan:
 - Semua logika game berjalan di **game thread** di dalam `synchronized(lock)` milik
   `GameView`. UI diperbarui lewat `GameView.Listener` (di-`post` ke main thread).
-- Progres misi/level disimpan di **file save yang sama** dengan dunia (format versi 2).
+- Progres misi/level disimpan di **file save yang sama** dengan dunia (format versi 3: + seed dunia).
   Save versi 1 tetap bisa dibaca (progres mulai dari awal).
 - Data stage/misi bersifat **data-driven** (`quest/Stages.kt`): menambah stage cukup
   menambah entri, bukan mengubah logika.

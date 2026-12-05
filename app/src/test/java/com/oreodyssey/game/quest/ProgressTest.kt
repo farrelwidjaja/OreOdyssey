@@ -23,10 +23,18 @@ class ProgressTest {
         p.onCraft(Items.SWORD_WOOD, 1)
         repeat(3) { p.onKill(MonsterType.SLIME) }
 
-        // 20+20+30+40 + bonus 50 = 160 EXP -> Lv1->2 (60), Lv2->3 (100) = Lv 3, sisa 0
+        // 20+20+30+40 + bonus 50 = 160 EXP -> Lv1->2 (100) = Lv 2, sisa 60 (Lv2->3 butuh 283)
         assertEquals(1, p.stage)
-        assertEquals(3, p.level)
-        assertEquals(0, p.exp)
+        assertEquals(2, p.level)
+        assertEquals(60, p.exp)
+    }
+
+    @Test
+    fun expCurve_matchesBalanceSkill() {
+        assertEquals(100, Progress.expToNext(1))
+        assertEquals(283, Progress.expToNext(2))
+        assertEquals(520, Progress.expToNext(3))
+        assertEquals(800, Progress.expToNext(4))
     }
 
     @Test

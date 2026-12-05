@@ -28,7 +28,8 @@ class Progress {
         const val HP_PER_LEVEL = 10
         private const val SAVE_FIELDS = 5
 
-        fun expToNext(level: Int) = 60 + (level - 1) * 40
+        /** Kurva EXP (skill progression-balance): round(100 * level^1.5) -> 100, 283, 520, 800, ... */
+        fun expToNext(level: Int): Int = Math.round(100.0 * Math.pow(level.toDouble(), 1.5)).toInt()
     }
 
     var level = 1; private set
