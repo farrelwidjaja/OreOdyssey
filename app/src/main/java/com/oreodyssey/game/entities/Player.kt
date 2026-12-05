@@ -14,6 +14,8 @@ class Player : GameObject(0f, 0f, 40f, 88f) {
         private const val FALL_DAMAGE_SPEED = 1300f
     }
 
+    /** HP maksimum saat ini = MAX_HEALTH + bonus level (lihat quest/Progress). */
+    var maxHealth = MAX_HEALTH
     var health = MAX_HEALTH
     var facing = 1
 
@@ -22,7 +24,7 @@ class Player : GameObject(0f, 0f, 40f, 88f) {
         x = tx * TILE_SIZE + (TILE_SIZE - width) / 2f
         y = world.surfaceY(tx) * TILE_SIZE - height - 1f
         vx = 0f; vy = 0f
-        health = MAX_HEALTH
+        health = maxHealth
     }
 
     fun update(dt: Float, world: WorldMap, moveDir: Int, jump: Boolean) {

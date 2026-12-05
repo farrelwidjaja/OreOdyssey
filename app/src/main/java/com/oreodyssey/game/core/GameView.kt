@@ -22,6 +22,8 @@ import com.oreodyssey.game.entities.Monster
 import com.oreodyssey.game.entities.MonsterType
 import com.oreodyssey.game.entities.Player
 import com.oreodyssey.game.audio.SoundManager
+import com.oreodyssey.game.quest.Progress
+import com.oreodyssey.game.quest.ProgressHud
 import com.oreodyssey.game.ui.CharacterRenderer
 import com.oreodyssey.game.ui.TileRenderer
 import com.oreodyssey.game.world.Camera
@@ -55,8 +57,12 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
 
     interface Listener {
         fun onStateChanged(state: GameState)
-        fun onHudChanged(health: Int, timeText: String)
+        fun onHudChanged(health: Int, maxHealth: Int, timeText: String)
         fun onInventoryChanged()
+        /** Level / EXP / misi berubah. */
+        fun onProgressChanged(info: ProgressHud) {}
+        /** Pesan SISTEM (misi selesai, naik level, stage baru) untuk banner. */
+        fun onProgressMessages(messages: List<String>) {}
     }
 
     companion object {
@@ -67,6 +73,7 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
         private const val MINI_W = 60               // minimap menampilkan 60 x 36 tile
         private const val MINI_H = 36
         private const val FOG = 0xFF05060A.toInt()
+        private const val SAVE_VERSION = 2          // v2 = + progres cerita
     }
 
     var listener: Listener? = null
@@ -81,6 +88,7 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
 
     // ── Property untuk AI Companion payload ──────────────────────────────
     val playerHealth: Int get() = synchronized(lock) { player.health }
+    val playerMaxHealth: Int get() = synchronized(lock) { player.maxHealth }
 
     val playerDepth: Int get() = synchronized(lock) {
         val ptx = (player.centerX / TILE_SIZE).toInt()
@@ -114,6 +122,9 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
     private val world = WorldMap()
     private val camera = Camera()
     private val player = Player()
+    private val progress = Progress()          // stage, misi, EXP, level (quest/)
+    private val pendingMsgs = ArrayList<String>()
+    private var progressDirty = false
     private val monsters = ArrayList<Monster>()
     private val arrows = ArrayList<Arrow>()
     private val lock = Any()
@@ -131,6 +142,7 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
     private var hudTimer = 0f
     private var saveTimer = 0f
     private var lastHealth = -1
+    private var lastMaxHealth = -1
 
     // Input (tombol XML / keyboard di UI thread, dibaca game thread)
     @Volatile private var leftHeld = false
@@ -188,6 +200,7 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
             state = GameState.PLAYING
         }
         notifyState(); notifyHud(); notifyInv()
+        notifyProgress(listOf(synchronized(lock) { progress.currentMessage() }))
     }
 
     fun respawn() {
@@ -217,7 +230,12 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
 
     fun selectSlot(i: Int) { inventory.selected = i; notifyInv() }
     fun craftRecipe(i: Int): Boolean {
-        val ok = inventory.craft(Items.recipes[i])
+        val r = Items.recipes[i]
+        val ok = synchronized(lock) {
+            val crafted = inventory.craft(r)
+            if (crafted) { collectProgress(progress.onCraft(r.result, r.count)); flushProgress() }
+            crafted
+        }
         if (ok) notifyInv()
         return ok
     }
@@ -225,8 +243,41 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
     private fun notifyState() { val s = state; main.post { listener?.onStateChanged(s) } }
     private fun notifyInv() { main.post { listener?.onInventoryChanged() } }
     private fun notifyHud() {
-        val h = player.health; val t = timeText()
-        main.post { listener?.onHudChanged(h, t) }
+        val h = player.health; val mh = player.maxHealth; val t = timeText()
+        main.post { listener?.onHudChanged(h, mh, t) }
+    }
+
+    /** Kirim HUD progres (+ pesan jika ada) ke UI. Panggil dari dalam atau luar lock. */
+    private fun notifyProgress(messages: List<String> = emptyList()) {
+        val info = synchronized(lock) { progress.hud() }
+        main.post {
+            listener?.onProgressChanged(info)
+            if (messages.isNotEmpty()) listener?.onProgressMessages(messages)
+        }
+    }
+
+    /** HP maks mengikuti level. Naik level = HP penuh. Dipanggil di dalam lock. */
+    private fun applyLevelStats(healOnLevelUp: Boolean) {
+        val before = player.maxHealth
+        player.maxHealth = Player.MAX_HEALTH + (progress.level - 1) * Progress.HP_PER_LEVEL
+        if (healOnLevelUp && player.maxHealth > before) player.health = player.maxHealth
+        player.health = min(player.health, player.maxHealth)
+    }
+
+    /** Kumpulkan hasil event progres (di dalam lock). Dikirim ke UI oleh flushProgress(). */
+    private fun collectProgress(result: List<String>?) {
+        if (result == null) return
+        applyLevelStats(healOnLevelUp = true)
+        pendingMsgs.addAll(result)
+        progressDirty = true
+    }
+
+    private fun flushProgress() {
+        if (!progressDirty) return
+        progressDirty = false
+        val msgs = ArrayList(pendingMsgs)
+        pendingMsgs.clear()
+        notifyProgress(msgs)
     }
 
     // ===================== Siang / malam =====================
@@ -252,6 +303,8 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
         taps.clear(); monsters.clear(); arrows.clear()
         dayTime = DAY_LEN * 0.05f
         invuln = 0f; spawnTimer = 0f; saveTimer = 0f
+        progress.reset()
+        applyLevelStats(healOnLevelUp = false)
         player.respawn(world)
         rebuildMap()
         repeat(8) {
@@ -316,7 +369,8 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
         val surfaceCopy: IntArray,
         val px: Float, val py: Float, val health: Int,
         val invIds: IntArray, val invCounts: IntArray, val invSelected: Int,
-        val dayTime: Float
+        val dayTime: Float,
+        val progress: IntArray
     )
 
     /** Ambil snapshot cepat di dalam lock (<0.5ms), lalu tulis ke disk di IO thread (non-blocking). */
@@ -333,7 +387,8 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
                 invIds = inventory.ids.copyOf(),
                 invCounts = inventory.counts.copyOf(),
                 invSelected = inventory.selected,
-                dayTime = dayTime
+                dayTime = dayTime,
+                progress = progress.snapshot()
             )
         }
         // Tulis ke disk di background — tidak memblokir game thread
@@ -341,7 +396,7 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
             try {
                 val tmp = File(f.parentFile, f.name + ".tmp")
                 DataOutputStream(BufferedOutputStream(GZIPOutputStream(FileOutputStream(tmp)))).use { out ->
-                    out.writeInt(1)
+                    out.writeInt(SAVE_VERSION)
                     out.writeInt(world.width); out.writeInt(world.height)
                     for (x in 0 until world.width) { out.write(snap.tilesCopy[x]); out.write(snap.exploredCopy[x]) }
                     for (x in 0 until world.width) out.writeInt(snap.surfaceCopy[x])
@@ -349,6 +404,9 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
                     for (i in 0 until Inventory.SIZE) { out.writeInt(snap.invIds[i]); out.writeInt(snap.invCounts[i]) }
                     out.writeInt(snap.invSelected)
                     out.writeFloat(snap.dayTime)
+                    // v2: progres cerita (stage, misi, EXP, level)
+                    out.writeInt(snap.progress.size)
+                    for (v in snap.progress) out.writeInt(v)
                 }
                 tmp.renameTo(f)
             } catch (_: Exception) {}
@@ -358,13 +416,21 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
 
     private fun loadFrom(f: File): Boolean = try {
         DataInputStream(BufferedInputStream(GZIPInputStream(FileInputStream(f)))).use { inp ->
-            if (inp.readInt() != 1) return@use false
+            val version = inp.readInt()
+            if (version !in 1..SAVE_VERSION) return@use false
             if (!world.read(inp)) return@use false
             player.x = inp.readFloat(); player.y = inp.readFloat(); player.health = inp.readInt()
             player.vx = 0f; player.vy = 0f
             for (i in 0 until Inventory.SIZE) { inventory.ids[i] = inp.readInt(); inventory.counts[i] = inp.readInt() }
             inventory.selected = inp.readInt().coerceIn(0, Inventory.HOTBAR - 1)
             dayTime = inp.readFloat()
+            // Save v1 belum punya progres -> mulai dari Stage 1
+            if (version >= 2) {
+                val n = inp.readInt()
+                if (n !in 0..64) return@use false
+                progress.restore(IntArray(n) { inp.readInt() })
+            } else progress.reset()
+            applyLevelStats(healOnLevelUp = false)
             invuln = 1f
             true
         }
@@ -421,12 +487,17 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
         for (i in monsters.indices.reversed()) {
             if (monsters[i].hp <= 0) {
                 dropLoot(monsters[i])
+                collectProgress(progress.onKill(monsters[i].type))
                 monsters.removeAt(i)
                 killed = true
                 SoundManager.play(SoundManager.SFX_MONSTER_DIE)
             }
         }
         if (killed) notifyInv()
+
+        // Misi kedalaman (tidak alokasi jika tidak berubah)
+        collectProgress(progress.onDepth(pty - world.surfaceY(ptx)))
+        flushProgress()                 // kirim progres dari tambang / kill / kedalaman frame ini
         monsters.removeAll {
             abs(it.centerX - player.centerX) > TILE_SIZE * 45f || abs(it.centerY - player.centerY) > TILE_SIZE * 35f
         }
@@ -442,10 +513,12 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
 
         // Regenerasi 1 HP / 2 detik
         regenTimer += dt
-        if (regenTimer >= 2f) { regenTimer = 0f; if (player.health < Player.MAX_HEALTH) player.health++ }
+        if (regenTimer >= 2f) { regenTimer = 0f; if (player.health < player.maxHealth) player.health++ }
 
         hudTimer += dt
-        if (player.health != lastHealth || hudTimer >= 1f) { lastHealth = player.health; hudTimer = 0f; notifyHud() }
+        if (player.health != lastHealth || player.maxHealth != lastMaxHealth || hudTimer >= 1f) {
+            lastHealth = player.health; lastMaxHealth = player.maxHealth; hudTimer = 0f; notifyHud()
+        }
 
         saveTimer += dt
         if (saveTimer >= 30f) { saveTimer = 0f; saveNow() }     // autosave tiap 30 detik
@@ -556,8 +629,8 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
 
             // 1) Makan / minum ramuan
             if (info.heal > 0) {
-                if (player.health < Player.MAX_HEALTH) {
-                    player.health = min(Player.MAX_HEALTH, player.health + info.heal)
+                if (player.health < player.maxHealth) {
+                    player.health = min(player.maxHealth, player.health + info.heal)
                     inventory.consumeSelected(); changed = true
                 }
                 continue
@@ -596,6 +669,7 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
                 if (drop != 0) { inventory.add(drop); SoundManager.play(SoundManager.SFX_PICKUP) }
                 world.set(tx, ty, Tiles.AIR); refreshPixel(tx, ty)
                 SoundManager.play(SoundManager.SFX_MINE)
+                collectProgress(progress.onMine(cur))
                 changed = true
             } else if (info.placeable) {
                 val adjacent = world.get(tx - 1, ty) != Tiles.AIR || world.get(tx + 1, ty) != Tiles.AIR ||

@@ -14,6 +14,8 @@ object Session {
     var accountId: String? = null
     var profile: Profile? = null
     var suggestedNick: String? = null
+    /** Tamu tidak punya penyimpanan: intro cukup ditampilkan sekali per proses aplikasi. */
+    var guestIntroSeen = false
     val isGuest get() = accountId == null
 
     fun logout() { accountId = null; profile = null; suggestedNick = null }
@@ -101,6 +103,15 @@ object Store {
                 o.getInt("hc"), o.getInt("sh"), o.getInt("pa"), o.getInt("sk")
             )
         } catch (e: Exception) { null }
+    }
+
+    /** Intro cerita sudah pernah ditonton akun ini? (tamu: disimpan di memori saja) */
+    fun isIntroSeen(c: Context, id: String?): Boolean =
+        if (id == null) Session.guestIntroSeen else p(c).getBoolean("intro_$id", false)
+
+    fun markIntroSeen(c: Context, id: String?) {
+        if (id == null) Session.guestIntroSeen = true
+        else p(c).edit().putBoolean("intro_$id", true).apply()
     }
 
     fun saveFile(c: Context, id: String): File =

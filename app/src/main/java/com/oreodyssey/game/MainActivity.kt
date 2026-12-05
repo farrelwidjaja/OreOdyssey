@@ -32,6 +32,7 @@ import com.oreodyssey.game.data.Store
 import com.oreodyssey.game.entities.Inventory
 import com.oreodyssey.game.entities.Items
 import com.oreodyssey.game.entities.Player
+import com.oreodyssey.game.quest.ProgressHud
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -50,10 +51,17 @@ class MainActivity : AppCompatActivity(), GameView.Listener {
     private lateinit var tvHp: TextView
     private lateinit var tvTime: TextView
     private lateinit var hpBar: ProgressBar
+    private lateinit var tvLevel: TextView
+    private lateinit var expBar: ProgressBar
+    private lateinit var tvMission: TextView
+    private lateinit var tvBanner: TextView
+    private val bannerQueue = ArrayDeque<String>()
+    private var bannerShowing = false
     private lateinit var btnAction: Button
     private lateinit var btnNew: Button
     private lateinit var btnChar: Button
     private lateinit var btnExit: Button
+    private lateinit var btnStory: Button
     private lateinit var hotbar: LinearLayout
     private lateinit var bagGrid: GridLayout
     private lateinit var recipeList: LinearLayout
@@ -88,10 +96,15 @@ class MainActivity : AppCompatActivity(), GameView.Listener {
         tvHp = findViewById(R.id.tvHp)
         tvTime = findViewById(R.id.tvTime)
         hpBar = findViewById(R.id.hpBar)
+        tvLevel = findViewById(R.id.tvLevel)
+        expBar = findViewById(R.id.expBar)
+        tvMission = findViewById(R.id.tvMission)
+        tvBanner = findViewById(R.id.tvBanner)
         btnAction = findViewById(R.id.btnAction)
         btnNew = findViewById(R.id.btnNew)
         btnChar = findViewById(R.id.btnChar)
         btnExit = findViewById(R.id.btnExit)
+        btnStory = findViewById(R.id.btnStory)
         hotbar = findViewById(R.id.hotbar)
         bagGrid = findViewById(R.id.bagGrid)
         recipeList = findViewById(R.id.recipeList)
@@ -129,6 +142,7 @@ class MainActivity : AppCompatActivity(), GameView.Listener {
         btnChar.setOnClickListener {
             startActivity(Intent(this, CharacterActivity::class.java).putExtra("edit", true))
         }
+        btnStory.setOnClickListener { startActivity(Intent(this, IntroActivity::class.java)) }
         btnExit.setOnClickListener {
             gameView.saveNow()
             Session.logout()
@@ -148,9 +162,14 @@ class MainActivity : AppCompatActivity(), GameView.Listener {
         })
 
         refreshInventoryUi()
-        onHudChanged(Player.MAX_HEALTH, "")
+        onHudChanged(Player.MAX_HEALTH, Player.MAX_HEALTH, "")
         gameView.listener = this
         onStateChanged(gameView.state)
+
+        // Intro cerita: tampil sekali saat game pertama dibuka (per akun)
+        if (savedInstanceState == null && !Store.isIntroSeen(this, Session.accountId)) {
+            startActivity(Intent(this, IntroActivity::class.java))
+        }
     }
 
     override fun onResume() {
@@ -218,7 +237,7 @@ class MainActivity : AppCompatActivity(), GameView.Listener {
 
         val ctx = AiContextPayload(
             playerHp = gameView.playerHealth,
-            playerMaxHp = Player.MAX_HEALTH,
+            playerMaxHp = gameView.playerMaxHealth,
             depthBelowSurface = gameView.playerDepth,
             timeOfDay = gameView.currentTimeLabel,
             isDaytime = gameView.isDaytime,
@@ -321,10 +340,35 @@ class MainActivity : AppCompatActivity(), GameView.Listener {
     // ===================== Callback dari GameView (UI thread) =====================
     override fun onInventoryChanged() { refreshInventoryUi() }
 
-    override fun onHudChanged(health: Int, timeText: String) {
-        hpBar.progress = health.coerceIn(0, Player.MAX_HEALTH)
-        tvHp.text = "HP $health/${Player.MAX_HEALTH}"
+    override fun onHudChanged(health: Int, maxHealth: Int, timeText: String) {
+        if (hpBar.max != maxHealth) hpBar.max = maxHealth
+        hpBar.progress = health.coerceIn(0, maxHealth)
+        tvHp.text = "HP $health/$maxHealth"
         tvTime.text = timeText
+    }
+
+    override fun onProgressChanged(info: ProgressHud) {
+        tvLevel.text = if (info.expNext > 0) "Lv ${info.level}   EXP ${info.exp}/${info.expNext}" else "Lv ${info.level} (MAKS)"
+        expBar.max = if (info.expNext > 0) info.expNext else 1
+        expBar.progress = if (info.expNext > 0) info.exp else 1
+        tvMission.text = "${info.stageTitle}\n▸ ${info.missionText}"
+        tvMission.visibility = View.VISIBLE
+    }
+
+    override fun onProgressMessages(messages: List<String>) {
+        bannerQueue.addAll(messages)
+        if (!bannerShowing) showNextBanner()
+    }
+
+    /** Tampilkan pesan SISTEM satu per satu, masing-masing ~2,4 detik. */
+    private fun showNextBanner() {
+        val msg = bannerQueue.removeFirstOrNull()
+        if (msg == null) { bannerShowing = false; tvBanner.visibility = View.GONE; return }
+        bannerShowing = true
+        tvBanner.text = msg
+        tvBanner.setTextColor(if (msg.startsWith("NAIK LEVEL")) 0xFFFFE066.toInt() else 0xFF4DD0E1.toInt())
+        tvBanner.visibility = View.VISIBLE
+        tvBanner.postDelayed({ showNextBanner() }, 2400L)
     }
 
     override fun onStateChanged(state: GameState) {
@@ -353,6 +397,7 @@ class MainActivity : AppCompatActivity(), GameView.Listener {
         val saveExists = gameView.saveFile?.exists() == true
         btnNew.visibility = if (state == GameState.MENU && saveExists) View.VISIBLE else View.GONE
         btnChar.visibility = if (state == GameState.MENU || state == GameState.PAUSE) View.VISIBLE else View.GONE
+        btnStory.visibility = if (state == GameState.MENU) View.VISIBLE else View.GONE
         btnExit.text = if (Session.isGuest) "KELUAR (tanpa simpan)" else "SIMPAN & KELUAR AKUN"
         overlay.visibility = View.VISIBLE
     }

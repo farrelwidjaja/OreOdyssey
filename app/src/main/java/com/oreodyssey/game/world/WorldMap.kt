@@ -208,7 +208,7 @@ class WorldMap(val width: Int = 720, val height: Int = 200) {
                                 tiles[lx][ly].toInt() == Tiles.AIR)
                                 tiles[lx][ly] = Tiles.LEAVES.toByte()
                         }
-                        x += 5; return@while
+                        x += 5; continue
                     }
                 }
                 Biome.DESERT -> {
@@ -218,7 +218,7 @@ class WorldMap(val width: Int = 720, val height: Int = 200) {
                         for (i in 1..h) {
                             if (ground - i >= 0) tiles[x][ground - i] = Tiles.CACTUS.toByte()
                         }
-                        x += 4; return@while
+                        x += 4; continue
                     }
                     if (rnd.nextFloat() < 0.03f && ground > 1) {
                         // Pohon mati
@@ -226,7 +226,7 @@ class WorldMap(val width: Int = 720, val height: Int = 200) {
                         for (i in 1..h) {
                             if (ground - i >= 0) tiles[x][ground - i] = Tiles.DEAD_WOOD.toByte()
                         }
-                        x += 5; return@while
+                        x += 5; continue
                     }
                 }
                 Biome.TUNDRA -> {
@@ -243,7 +243,7 @@ class WorldMap(val width: Int = 720, val height: Int = 200) {
                                 tiles[lx][ly].toInt() == Tiles.AIR)
                                 tiles[lx][ly] = Tiles.SNOW.toByte()
                         }
-                        x += 4; return@while
+                        x += 4; continue
                     }
                 }
             }

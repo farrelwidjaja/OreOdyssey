@@ -43,7 +43,58 @@
                 android:layout_height="wrap_content"
                 android:textColor="#FFE066"
                 android:textSize="13sp" />
+
+            <!-- Level & EXP (quest/Progress) -->
+            <TextView
+                android:id="@+id/tvLevel"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:shadowColor="#000000"
+                android:shadowRadius="3"
+                android:textColor="#FFFFFF"
+                android:textSize="12sp" />
+
+            <ProgressBar
+                android:id="@+id/expBar"
+                style="?android:attr/progressBarStyleHorizontal"
+                android:layout_width="150dp"
+                android:layout_height="8dp"
+                android:max="100"
+                android:progress="0"
+                android:progressTint="#4DD0E1" />
+
+            <!-- Stage & misi aktif -->
+            <TextView
+                android:id="@+id/tvMission"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:background="#88000000"
+                android:maxWidth="240dp"
+                android:padding="4dp"
+                android:textColor="#B2EBF2"
+                android:textSize="11sp"
+                android:visibility="gone" />
         </LinearLayout>
+
+        <!-- Banner pesan SISTEM (misi selesai, naik level, stage baru) -->
+        <TextView
+            android:id="@+id/tvBanner"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|center_horizontal"
+            android:layout_marginTop="64dp"
+            android:background="#DD0B1030"
+            android:gravity="center"
+            android:maxWidth="420dp"
+            android:paddingStart="16dp"
+            android:paddingTop="8dp"
+            android:paddingEnd="16dp"
+            android:paddingBottom="8dp"
+            android:textColor="#4DD0E1"
+            android:textSize="14sp"
+            android:visibility="gone" />
 
         <LinearLayout
             android:layout_width="wrap_content"
@@ -304,6 +355,12 @@
             android:layout_width="240dp"
             android:layout_height="wrap_content"
             android:text="UBAH KARAKTER" />
+
+        <Button
+            android:id="@+id/btnStory"
+            android:layout_width="240dp"
+            android:layout_height="wrap_content"
+            android:text="CERITA" />
 
         <Button
             android:id="@+id/btnExit"
