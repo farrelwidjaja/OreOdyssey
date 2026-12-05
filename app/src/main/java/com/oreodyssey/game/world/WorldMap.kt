@@ -70,6 +70,8 @@ class WorldMap(val width: Int = 720, val height: Int = 200) {
     companion object {
         const val BASE_SURFACE = 50
         private const val POND_RADIUS = 3
+        private const val ARENA_FLOOR_DEPTH = 12   // lantai arena = height - 12
+        private const val ARENA_PLATFORMS = 4
     }
 
     /**
@@ -340,6 +342,43 @@ class WorldMap(val width: Int = 720, val height: Int = 200) {
         // ── 8) Isi cache awal di sekitar spawn (tengah dunia) ─────────────────
         val spawnCx = (width / 2) / Chunk.SIZE
         requestChunks(spawnCx - 4, spawnCx + 4, 0, 7)
+    }
+
+    /**
+     * Arena stage: lantai batu berkristal dengan sedikit undakan, dinding di kedua sisi,
+     * dan beberapa platform papan. Seed tetap per stage, jadi arena selalu sama.
+     * Tidak disimpan ke save (arena dibuat ulang setiap kali masuk).
+     */
+    fun generateArena(seed: Long) {
+        currentSeed = seed
+        val rnd = Random(seed)
+        chunkCache.clear()
+        for (x in 0 until width) { tiles[x].fill(Tiles.AIR.toByte()); explored[x].fill(1); biome[x] = Biome.FOREST }
+
+        val floor = height - ARENA_FLOOR_DEPTH
+        var h = floor
+        for (x in 0 until width) {
+            // Undakan kecil: naik/turun maks 1 tile dari segmen sebelumnya (musuh darat bisa melompatinya),
+            // area tengah (posisi masuk pemain) dibiarkan rata
+            if (x % 7 == 0 && abs(x - width / 2) > 6) h = (h + rnd.nextInt(-1, 2)).coerceIn(floor - 1, floor + 1)
+            surface[x] = h
+            for (y in h until height) {
+                tiles[x][y] = when {
+                    y == h && rnd.nextFloat() < 0.12f -> Tiles.CRYSTAL
+                    y == h -> Tiles.MOSS_STONE
+                    else -> Tiles.STONE
+                }.toByte()
+            }
+        }
+        // Dinding penahan (2 kolom) di kiri dan kanan setinggi seluruh arena
+        for (x in listOf(0, 1, width - 2, width - 1)) for (y in 0 until height) tiles[x][y] = Tiles.STONE.toByte()
+
+        // Platform papan untuk menghindari serangan / memanah drone
+        repeat(ARENA_PLATFORMS) { i ->
+            val px = width * (i + 1) / (ARENA_PLATFORMS + 1) + rnd.nextInt(-3, 4)
+            val py = floor - 4 - rnd.nextInt(0, 3)
+            for (dx in -2..2) if (px + dx in 2 until width - 2) tiles[px + dx][py] = Tiles.PLANK.toByte()
+        }
     }
 
     private fun growVegetation(rnd: Random) {

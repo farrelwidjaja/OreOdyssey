@@ -20,7 +20,13 @@ enum class MonsterType(
     SKELETON(36f, 84f, 40, 12, 170f, "Skeleton"),
     BAT(40f, 28f, 20, 8, 200f, "Kelelawar"),
     SPIDER(48f, 32f, 35, 12, 210f, "Laba-laba"),
-    GOLEM(56f, 92f, 120, 25, 85f, "Golem Batu")
+    GOLEM(56f, 92f, 120, 25, 85f, "Golem Batu"),
+    // Alien Stage 4 (hanya muncul di arena). HP/damage ±30% di atas musuh Stage 3 (skill progression-balance).
+    ALIEN_SCOUT(40f, 80f, 65, 18, 190f, "Pengintai Alien"),
+    DRONE(44f, 30f, 45, 14, 230f, "Drone Alien");
+
+    /** Musuh alien: dihitung oleh arena, tidak muncul di dunia tambang. */
+    val isAlien: Boolean get() = this == ALIEN_SCOUT || this == DRONE
 }
 
 class Monster(val type: MonsterType, x: Float, y: Float) : GameObject(x, y, type.w, type.h) {
@@ -32,7 +38,7 @@ class Monster(val type: MonsterType, x: Float, y: Float) : GameObject(x, y, type
     private var timer = 0f
     private var stun = 0f
 
-    init { if (type == MonsterType.BAT) gravityScale = 0f }
+    init { if (type == MonsterType.BAT || type == MonsterType.DRONE) gravityScale = 0f }
 
     /** Knockback saat terkena serangan. Golem lebih kebal dorongan, laba-laba lebih terpental. */
     fun hurt(dmg: Int, dir: Int) {
@@ -40,10 +46,10 @@ class Monster(val type: MonsterType, x: Float, y: Float) : GameObject(x, y, type
         val knockbackScale = when (type) {
             MonsterType.GOLEM -> 0.35f
             MonsterType.SPIDER -> 1.25f
-            MonsterType.BAT -> 0.8f
+            MonsterType.BAT, MonsterType.DRONE -> 0.8f
             else -> 1.0f
         }
-        vy = if (type == MonsterType.BAT) -100f else -380f * knockbackScale
+        vy = if (type == MonsterType.BAT || type == MonsterType.DRONE) -100f else -380f * knockbackScale
         vx = dir * 300f * knockbackScale
         stun = 0.35f
         onGround = false
@@ -119,6 +125,34 @@ class Monster(val type: MonsterType, x: Float, y: Float) : GameObject(x, y, type
                         vy = -680f; onGround = false
                     }
                 } else if (onGround) vx *= 0.85f
+            }
+            MonsterType.ALIEN_SCOUT -> {
+                // Pengintai: mengejar dari jauh (seluruh arena), menerjang cepat saat dekat
+                if (stun <= 0f) {
+                    vx = if (abs(dx) > 8f) facing * type.speed else 0f
+                    if (onGround) {
+                        if (abs(dx) < TILE_SIZE * 4f && timer <= 0f) {
+                            vy = -520f; vx = facing * 430f; timer = 2f; onGround = false
+                        } else if (hitWall || shouldJumpOverObstacle(world)) {
+                            vy = -760f; onGround = false
+                        }
+                    }
+                } else if (onGround) vx *= 0.9f
+            }
+            MonsterType.DRONE -> {
+                // Drone: melayang ±2,5 tile di atas pemain, lalu menukik setiap beberapa detik
+                if (stun <= 0f) {
+                    val diving = timer > 1.6f
+                    val tx = dx
+                    val ty = if (diving) dy else dy - TILE_SIZE * 2.5f
+                    val d = hypot(tx, ty)
+                    if (d > 1f) {
+                        val sp = if (diving) type.speed * 1.6f else type.speed
+                        vx = tx / d * sp
+                        vy = ty / d * sp + if (diving) 0f else sin(flap * 4f) * 60f
+                    }
+                    if (timer <= 0f && abs(dx) < TILE_SIZE * 3f) timer = 2.4f   // mulai menukik ±0,8 detik
+                }
             }
             MonsterType.BAT -> {
                 // Terbang lurus ke pemain + gerak naik-turun (sinus)

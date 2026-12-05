@@ -186,6 +186,24 @@ class WorldGenTest {
     }
 
     @Test
+    fun testArenaHasWallsFloorAndIsDeterministic() {
+        val a = WorldMap(80, 40)
+        a.generateArena(4004L)
+        for (y in 0 until 40) {
+            assertTrue("Dinding kiri", a.isSolid(0, y))
+            assertTrue("Dinding kanan", a.isSolid(79, y))
+        }
+        for (x in 2 until 78) assertTrue("Lantai padat di kolom $x", a.isSolid(x, a.surfaceY(x)))
+        assertTrue("Posisi masuk pemain kering", a.isDrySpawn(40))
+        // Undakan maks 1 tile agar musuh darat bisa melompat
+        for (x in 3 until 77) assertTrue("Undakan > 1 tile di kolom $x",
+            kotlin.math.abs(a.surfaceY(x) - a.surfaceY(x - 1)) <= 1)
+        val b = WorldMap(80, 40)
+        b.generateArena(4004L)
+        for (x in 0 until 80) for (y in 0 until 40) assertEquals(a.get(x, y), b.get(x, y))
+    }
+
+    @Test
     fun testTileAndItemIdCollisionAndRegistration() {
         // Pastikan tidak ada bentrokan ID antara Tiles dan Items
         assertTrue("Lava ID harus berbeda dari Copper Bar", Tiles.LAVA != com.oreodyssey.game.entities.Items.COPPER_BAR)

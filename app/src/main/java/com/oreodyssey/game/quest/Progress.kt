@@ -54,6 +54,21 @@ class Progress {
     fun onKill(type: MonsterType): List<String>? =
         progressIf(MissionKind.KILL, 1) { it.monsters.isEmpty() || type in it.monsters }
 
+    /** Satu gelombang arena dibersihkan. */
+    fun onWaveCleared(): List<String>? = progressIf(MissionKind.SURVIVE, 1) { true }
+
+    /**
+     * Pemain kalah / kabur dari arena: misi SURVIVE harus diulang dari gelombang pertama
+     * (target "bertahan N gelombang" berlaku untuk satu kali masuk). Misi lain tetap.
+     * @return true jika progres berubah (HUD perlu di-refresh).
+     */
+    fun onArenaFailed(): Boolean {
+        val m = missionDef ?: return false
+        if (m.kind != MissionKind.SURVIVE || count == 0) return false
+        count = 0
+        return true
+    }
+
     /** Dipanggil tiap frame: tidak mengalokasi apa pun jika tidak ada perubahan. */
     fun onDepth(depth: Int): List<String>? {
         val m = missionDef ?: return null

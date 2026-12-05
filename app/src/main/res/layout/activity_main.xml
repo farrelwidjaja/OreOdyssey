@@ -173,6 +173,15 @@
                 android:layout_height="wrap_content"
                 android:text="PETA (M)" />
 
+            <!-- Masuk arena stage (muncul saat stage aktif punya arena) / kabur dari arena -->
+            <Button
+                android:id="@+id/btnArena"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:backgroundTint="#7B1FA2"
+                android:text="⚔ ARENA"
+                android:visibility="gone" />
+
             <Button
                 android:id="@+id/btnAudioSettingsHud"
                 android:layout_width="wrap_content"

@@ -25,6 +25,8 @@ object LootTable {
             MonsterType.SPIDER -> 8
             MonsterType.SKELETON -> 10
             MonsterType.GOLEM -> 25
+            MonsterType.ALIEN_SCOUT -> 12
+            MonsterType.DRONE -> 10
         }
         addCoins(coinsEarned)
 
@@ -57,6 +59,15 @@ object LootTable {
                 if (chance(0.5f)) inventory.add(Items.IRON_ORE, 1 + rnd.nextInt(2))
                 if (chance(0.25f)) inventory.add(Items.GOLD_ORE)
                 if (chance(0.08f)) inventory.add(Items.DIAMOND)
+            }
+            // Alien: drop ±20-30% berupa material (sesuai skill progression-balance)
+            MonsterType.ALIEN_SCOUT -> {
+                if (chance(0.25f)) inventory.add(Items.IRON_ORE, 1 + rnd.nextInt(2))
+                if (chance(0.08f)) inventory.add(Items.POTION)
+            }
+            MonsterType.DRONE -> {
+                if (chance(0.25f)) inventory.add(Items.COPPER_ORE, 1 + rnd.nextInt(2))
+                if (chance(0.05f)) inventory.add(Items.GOLD_ORE)
             }
         }
     }

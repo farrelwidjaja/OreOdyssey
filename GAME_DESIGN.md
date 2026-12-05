@@ -59,7 +59,7 @@ Dunia asing terasa sepi di awal, lalu makin "hidup" seiring pemain makin kuat.
   | CRAFT   | Buat Pedang Kayu                      | Fase 1        |
   | DEPTH   | Turun ke kedalaman 15                 | Fase 1        |
   | COLLECT | Kumpulkan 5 Gel Slime                 | Fase berikut  |
-  | SURVIVE | Bertahan 3 gelombang alien            | Fase 2        |
+  | SURVIVE | Bertahan 3 gelombang alien            | Fase 2 ✅     |
   | BOSS    | Kalahkan boss stage                   | Fase 5        |
 - Menyelesaikan misi memberi **EXP**. Menyelesaikan seluruh misi stage memberi
   **bonus EXP** dan membuka stage berikutnya.
@@ -140,12 +140,28 @@ Aturan:
 - [x] HUD: level, bar EXP, stage & misi aktif; banner pesan SISTEM.
 - [x] Simpan/muat progres (save versi 2, kompatibel dengan versi 1).
 
-### Fase 2 — Mode Stage vs Mode Mining
-- Pemisahan mode: dunia mining tetap; stage dimainkan di **area stage** (arena dengan
-  seed tetap per stage) yang dimasuki lewat portal/menu stage.
-- Musuh alien pertama: Alien Scout (darat) & Drone (terbang), misi SURVIVE (gelombang).
-- Kembali ke dunia mining setelah stage selesai / gagal (tanpa kehilangan item).
-- Stage 4 dapat dimainkan.
+### Fase 2 — Mode Stage vs Mode Mining ✅ (dikerjakan)
+- [x] Pemisahan mode: dunia mining tetap; Stage 1–3 tetap dimainkan di dunia mining,
+      Stage 4+ dimainkan di **arena stage** (peta 80×40, seed tetap per stage) yang
+      dimasuki lewat tombol **⚔ ARENA** di HUD (muncul saat stage aktif punya arena).
+      Arena tidak disimpan; format save tetap v3.
+- [x] Musuh alien pertama: Pengintai Alien (darat, menerjang) & Drone Alien (terbang,
+      menukik). Hanya muncul di arena. Misi SURVIVE (gelombang) lewat `quest/ArenaRun`.
+- [x] Kembali ke dunia mining (posisi semula) setelah arena bersih, kalah (HP dipulihkan,
+      tanpa layar game over), atau kabur (tombol KABUR). Item tidak hilang. Kalah/kabur
+      mengulang hitungan misi SURVIVE dari gelombang pertama.
+- [x] Stage 4 "Pengintai dari Langit" dapat dimainkan:
+      Bertahan 3 gelombang (+150 EXP), Kalahkan 5 Drone Alien (+100 EXP), bonus stage +200 EXP.
+      Gelombang: 3 scout → 3 scout + 2 drone → 4 scout + 3 drone.
+- [x] Stage 2 + misi "Kalahkan Laba-laba 3" (+40 EXP); Stage 3 + misi "Kalahkan Golem Batu 1"
+      (+80 EXP), sesuai tabel kurva kesulitan.
+
+Angka musuh alien (skill progression-balance, ±30% di atas musuh Stage 3):
+
+| Musuh           | HP | Damage | Kecepatan | Koin | Drop                                   |
+|-----------------|----|--------|-----------|------|----------------------------------------|
+| Pengintai Alien | 65 | 18     | 190       | 12   | Bijih Besi 1–2 (25%), Ramuan (8%)      |
+| Drone Alien     | 45 | 14     | 230       | 10   | Bijih Tembaga 1–2 (25%), Bijih Emas (5%) |
 
 ### Fase 3 — Equipment & Upgrade
 - Slot equipment: senjata + armor (helm/baju/sepatu) di layar tas.

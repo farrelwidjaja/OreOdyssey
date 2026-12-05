@@ -88,6 +88,7 @@ class MainActivity : AppCompatActivity(), GameView.Listener {
     private lateinit var btnChar: Button
     private lateinit var btnExit: Button
     private lateinit var btnStory: Button
+    private lateinit var btnArena: Button
     private lateinit var hotbar: LinearLayout
     private lateinit var bagGrid: GridLayout
     private lateinit var recipeList: LinearLayout
@@ -170,6 +171,10 @@ class MainActivity : AppCompatActivity(), GameView.Listener {
         findViewById<Button>(R.id.btnPause).setOnClickListener { gameView.pauseGame() }
         findViewById<Button>(R.id.btnBag).setOnClickListener { gameView.toggleBag() }
         findViewById<Button>(R.id.btnMap).setOnClickListener { gameView.toggleMap() }
+        btnArena = findViewById(R.id.btnArena)
+        btnArena.setOnClickListener {
+            if (gameView.inArena) gameView.leaveArena() else gameView.enterArena()
+        }
         findViewById<Button>(R.id.btnBagClose).setOnClickListener { gameView.toggleBag() }
         findViewById<Button>(R.id.btnMapIn).setOnClickListener { gameView.mapZoomIn() }
         findViewById<Button>(R.id.btnMapOut).setOnClickListener { gameView.mapZoomOut() }
@@ -562,6 +567,12 @@ class MainActivity : AppCompatActivity(), GameView.Listener {
         expBar.progress = if (info.expNext > 0) info.exp else 1
         tvMission.text = "${info.stageTitle}\n▸ ${info.missionText}"
         tvMission.visibility = View.VISIBLE
+    }
+
+    override fun onArenaChanged(canEnter: Boolean, inArena: Boolean) {
+        btnArena.visibility = if (canEnter || inArena) View.VISIBLE else View.GONE
+        btnArena.text = if (inArena) "KABUR" else "⚔ ARENA"
+        findViewById<View>(R.id.btnMap).visibility = if (inArena) View.GONE else View.VISIBLE
     }
 
     override fun onProgressMessages(messages: List<String>) {

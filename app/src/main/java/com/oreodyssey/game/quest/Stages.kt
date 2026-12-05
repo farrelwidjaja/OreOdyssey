@@ -5,8 +5,8 @@ import com.oreodyssey.game.entities.Items
 import com.oreodyssey.game.entities.MonsterType
 import com.oreodyssey.game.world.Tiles
 
-/** Jenis misi. Lihat GAME_DESIGN.md bagian 2.1. */
-enum class MissionKind { MINE, KILL, CRAFT, DEPTH }
+/** Jenis misi. Lihat GAME_DESIGN.md bagian 2.1. SURVIVE = bertahan N gelombang di arena (satu kali masuk). */
+enum class MissionKind { MINE, KILL, CRAFT, DEPTH, SURVIVE }
 
 /**
  * Satu misi dalam stage.
@@ -23,7 +23,24 @@ class Mission(
     val monsters: Set<MonsterType> = emptySet()
 )
 
-class Stage(val name: String, val intro: String, val clearExp: Int, val missions: List<Mission>)
+/** Satu gelombang musuh di arena. */
+class Wave(val scouts: Int, val drones: Int) {
+    val total get() = scouts + drones
+}
+
+/**
+ * Arena stage: peta kecil dengan seed tetap, terpisah dari dunia tambang (tidak disimpan).
+ * Stage dengan arena dimainkan lewat tombol ARENA; stage tanpa arena dimainkan di dunia tambang.
+ */
+class ArenaSpec(val seed: Long, val waves: List<Wave>)
+
+class Stage(
+    val name: String,
+    val intro: String,
+    val clearExp: Int,
+    val missions: List<Mission>,
+    val arena: ArenaSpec? = null
+)
 
 /** Data stage bersifat data-driven: tambah stage cukup tambah entri di sini. */
 object Stages {
@@ -68,7 +85,20 @@ object Stages {
                 // Golem Batu hanya muncul di kedalaman > 35, jadi setelah misi kedalaman 40
                 Mission(MissionKind.KILL, "Kalahkan Golem Batu", 1, 80, monsters = setOf(MonsterType.GOLEM))
             )
+        ),
+        Stage(
+            "Pengintai dari Langit",
+            "Pengintai alien mendarat di dekat sini. Tekan tombol ARENA untuk menghadang mereka.",
+            clearExp = 200,
+            missions = listOf(
+                Mission(MissionKind.SURVIVE, "Bertahan dari gelombang alien", 3, 150),
+                Mission(MissionKind.KILL, "Kalahkan Drone Alien", 5, 100, monsters = setOf(MonsterType.DRONE))
+            ),
+            arena = ArenaSpec(
+                seed = 4004L,
+                waves = listOf(Wave(scouts = 3, drones = 0), Wave(scouts = 3, drones = 2), Wave(scouts = 4, drones = 3))
+            )
         )
-        // Stage 4-7 (alien & Komandan Alien) menyusul di Fase 2 dan Fase 5.
+        // Stage 5-7 (alien elite & Komandan Alien) menyusul di Fase 5.
     )
 }

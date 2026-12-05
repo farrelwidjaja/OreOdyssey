@@ -48,6 +48,7 @@ Berikut adalah dokumentasi tampilan antarmuka game pada berbagai kondisi permain
   - *Slime & Laba-laba*: Melompat melewati rintangan balok untuk mengejar pemain.
   - *Kelelawar (Bat)*: Terbang menembus ruang sempit di kedalaman gua.
   - *Golem Batu*: Monster tangguh dengan HP tinggi dan resistensi terhadap efek pentalan (*knockback*).
+  - *Pengintai Alien & Drone Alien* (Stage 4, hanya di arena): pengintai mengejar dan menerjang dari jauh, drone melayang lalu menukik.
 - **Mekanisme Tempur Lengkap**: Senjata jarak dekat (Pedang Kayu s.d. Berlian), senjata jarak jauh (Busur panah dengan lintasan fisika gravitasi), teks damage melayang (*Floating Damage Text*), dan tabel jarahan (*Loot Table*).
 
 ### 4. 🎨 Kustomisasi Karakter & HUD Terpadu
@@ -64,7 +65,8 @@ Berikut adalah dokumentasi tampilan antarmuka game pada berbagai kondisi permain
 
 ### 7. 📖 Cerita, Misi & Progres Level
 - **Intro Cerita**: Layar intro tampil otomatis sekali per akun saat pertama bermain, dan bisa ditonton ulang lewat tombol **CERITA** di menu.
-- **3 Stage Cerita**: *Tanah Asing*, *Jejak di Bawah Tanah*, dan *Malam Para Penjaga*. Tiap stage berisi misi menambang, membuat item (crafting), mengalahkan monster, dan mencapai kedalaman tertentu.
+- **4 Stage Cerita**: *Tanah Asing*, *Jejak di Bawah Tanah*, dan *Malam Para Penjaga* dimainkan di dunia tambang (misi menambang, crafting, mengalahkan monster, kedalaman). *Pengintai dari Langit* (Stage 4) dimainkan di **arena stage**.
+- **Arena Stage**: Tombol **⚔ ARENA** muncul di HUD saat stage aktif punya arena. Di arena, bertahan dari 3 gelombang alien (misi SURVIVE). Menang, kalah, atau kabur (tombol **KABUR**), pemain selalu kembali ke posisi semula di dunia tambang tanpa kehilangan item.
 - **Level & EXP**: Menyelesaikan misi memberi EXP. Setiap naik level menambah **+10 HP maksimum** dan memulihkan HP penuh (level maks 50).
 - **HUD Progres**: Level, bar EXP, dan misi aktif tampil di panel kiri atas. Banner pesan muncul saat misi selesai, naik level, atau stage baru dimulai.
 - **Save Kompatibel**: Format save v3 menyimpan progres cerita dan seed dunia; save lama (v1/v2) tetap bisa dimuat. Progres cerita juga ikut tersinkron lewat Cloud Save.
@@ -102,6 +104,7 @@ Berikut adalah dokumentasi tampilan antarmuka game pada berbagai kondisi permain
 | **Menyerang Monster** | Ketuk langsung pada monster | Klik Kiri Mouse pada monster |
 | **Buka Tas / Inventori** | Tombol `TAS (B)` di kanan atas | Tombol `B` |
 | **Buka Peta Dunia** | Tombol `PETA (M)` di kanan atas | Tombol `M` |
+| **Masuk / Kabur Arena** | Tombol `⚔ ARENA` / `KABUR` di kanan atas (Stage 4) | - |
 | **Pilih Slot Hotbar** | Ketuk slot hotbar | Tombol `1` s.d. `8` |
 | **Jeda / Tutup Panel** | Tombol kembali (Back) | Tombol `Esc` |
 | **Tanya Asisten AI** | Tombol melayang `🔮 SAGE` di kanan bawah | - |
@@ -176,7 +179,7 @@ OreOdyssey/
 │   │   │   │   ├── data/          # Profile, Palettes, Store, & CloudSaveManager
 │   │   │   │   ├── combat/        # LootTable (jarahan monster & koin)
 │   │   │   │   ├── entities/      # Player, Monster (AI varian), Panah, Item, & Inventori
-│   │   │   │   ├── quest/         # Stage cerita, misi, EXP & level (Progress, Stages)
+│   │   │   │   ├── quest/         # Stage cerita, misi, EXP & level, gelombang arena (Progress, Stages, ArenaRun)
 │   │   │   │   ├── ui/            # CharacterPreview, TileRenderer, SpritePool, & dialog
 │   │   │   │   ├── world/         # WorldMap, SimplexNoise, & ChunkLruCache grid system
 │   │   │   │   ├── CharacterActivity.kt  # Layar pemilihan & kustomisasi hero

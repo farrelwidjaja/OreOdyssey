@@ -4,6 +4,7 @@ import com.oreodyssey.game.entities.Items
 import com.oreodyssey.game.entities.MonsterType
 import com.oreodyssey.game.world.Tiles
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -46,6 +47,34 @@ class ProgressTest {
         assertNull(p.onDepth(5))
         assertTrue(p.onDepth(20)!!.isNotEmpty())
         assertEquals(1, p.mission)
+    }
+
+    @Test
+    fun stage4_survive_countsWaves_andResetsOnFail() {
+        val p = Progress()
+        p.restore(intArrayOf(4, 0, 3, 0, 0))           // Stage 4 (indeks 3), misi SURVIVE
+        assertTrue(p.stageDef!!.arena != null)
+        assertNull("kill tidak dihitung saat misi SURVIVE", p.onKill(MonsterType.DRONE))
+        assertEquals(emptyList<String>(), p.onWaveCleared())
+        assertEquals(1, p.count)
+        assertTrue(p.onArenaFailed())                   // kalah -> gelombang diulang
+        assertEquals(0, p.count)
+        repeat(2) { p.onWaveCleared() }
+        assertTrue(p.onWaveCleared()!!.first().startsWith("Misi selesai"))
+        assertEquals(1, p.mission)                      // lanjut: kalahkan drone
+        assertNull(p.onKill(MonsterType.ALIEN_SCOUT))
+        assertFalse(p.onArenaFailed())                  // misi KILL tidak di-reset saat kalah
+        repeat(4) { p.onKill(MonsterType.DRONE) }
+        assertTrue(p.onKill(MonsterType.DRONE)!!.any { it.startsWith("STAGE 4 SELESAI") })
+        assertTrue(p.allStagesDone)
+    }
+
+    @Test
+    fun oldSaveWithAllStagesDone_opensStage4() {
+        val p = Progress()
+        p.restore(intArrayOf(4, 100, 3, 0, 0))          // save lama: stage = 3 = "semua selesai" (3 stage)
+        assertEquals("Pengintai dari Langit", p.stageDef!!.name)
+        assertEquals(0, p.mission)
     }
 
     @Test
