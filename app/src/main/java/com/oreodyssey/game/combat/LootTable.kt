@@ -13,9 +13,11 @@ import kotlin.random.Random
  */
 object LootTable {
 
-    fun dropRewards(monster: Monster, inventory: Inventory, addCoins: (Int) -> Unit) {
+    /** [onFull] dipanggil untuk hadiah boss yang tidak muat di tas (agar pemain diberi tahu). */
+    fun dropRewards(monster: Monster, inventory: Inventory, onFull: (Int) -> Unit = {}, addCoins: (Int) -> Unit) {
         val rnd = Random.Default
         fun chance(p: Float) = rnd.nextFloat() < p
+        fun give(id: Int, n: Int = 1) { if (!inventory.add(id, n)) onFull(id) }
 
         // Reward koin berdasarkan jenis monster
         val coinsEarned = when (monster.type) {
@@ -27,6 +29,11 @@ object LootTable {
             MonsterType.GOLEM -> 25
             MonsterType.ALIEN_SCOUT -> 12
             MonsterType.DRONE -> 10
+            MonsterType.BOSS_ZORGATH -> 60
+            MonsterType.BOSS_KRELL -> 150
+            MonsterType.BOSS_VYREX -> 300
+            MonsterType.BOSS_MAGMOR -> 500
+            MonsterType.BOSS_COMMANDER -> 1000
         }
         addCoins(coinsEarned)
 
@@ -68,6 +75,33 @@ object LootTable {
             MonsterType.DRONE -> {
                 if (chance(0.25f)) inventory.add(Items.COPPER_ORE, 1 + rnd.nextInt(2))
                 if (chance(0.05f)) inventory.add(Items.GOLD_ORE)
+            }
+            // Boss: hadiah pasti (100%). Gear bagus satu tingkat di atas area itu, tetapi
+            // gear TERBAIK (berlian) tetap harus di-craft: boss hanya memberi sebagian bahannya.
+            MonsterType.BOSS_ZORGATH -> {
+                give(Items.SWORD_STONE)
+                give(Items.POTION, 2)
+            }
+            MonsterType.BOSS_KRELL -> {
+                give(Items.SWORD_IRON)
+                give(Items.SHIELD_COPPER)
+                give(Items.IRON_ORE, 6)
+            }
+            MonsterType.BOSS_VYREX -> {
+                give(Items.SWORD_GOLD)
+                give(Items.HELM_CRYSTAL)
+                give(Items.CRYSTAL, 8)
+                give(Items.POTION, 3)
+            }
+            MonsterType.BOSS_MAGMOR -> {
+                give(Items.SHIELD_CRYSTAL)
+                give(Items.ARMOR_CRYSTAL)
+                give(Items.DIAMOND, 2)
+                give(Items.POTION, 3)
+            }
+            MonsterType.BOSS_COMMANDER -> {
+                give(Items.DIAMOND, 5)
+                give(Items.POTION, 5)
             }
         }
     }

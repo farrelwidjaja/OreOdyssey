@@ -29,16 +29,7 @@ data class CloudSavePayload(
         root.put("timestamp", timestamp)
         root.put("version", 2)
 
-        val prof = JSONObject()
-        prof.put("nick", profile.nick)
-        prof.put("female", profile.female)
-        prof.put("hs", profile.hairStyle)
-        prof.put("hc", profile.hairColor)
-        prof.put("sh", profile.shirt)
-        prof.put("pa", profile.pants)
-        prof.put("sk", profile.skin)
-        prof.put("coins", profile.coins)
-        root.put("profile", prof)
+        root.put("profile", ProfileJson.toJson(profile))
 
         val ply = JSONObject()
         ply.put("x", playerX.toDouble())
@@ -105,17 +96,8 @@ data class CloudSavePayload(
                 val accountId = root.getString("accountId")
                 val timestamp = root.getLong("timestamp")
 
-                val profObj = root.getJSONObject("profile")
-                val profile = Profile(
-                    nick = profObj.getString("nick"),
-                    female = profObj.getBoolean("female"),
-                    hairStyle = profObj.getInt("hs"),
-                    hairColor = profObj.getInt("hc"),
-                    shirt = profObj.getInt("sh"),
-                    pants = profObj.getInt("pa"),
-                    skin = profObj.getInt("sk"),
-                    coins = profObj.optInt("coins", 100)
-                )
+                // Profil lama (tanpa field kustomisasi v2) dimigrasi oleh ProfileJson
+                val profile = ProfileJson.fromJson(root.getJSONObject("profile")) ?: return null
 
                 val plyObj = root.optJSONObject("player")
                 val px = plyObj?.optDouble("x", 0.0)?.toFloat() ?: 0f

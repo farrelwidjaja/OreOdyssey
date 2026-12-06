@@ -5,8 +5,11 @@ import com.oreodyssey.game.entities.Items
 import com.oreodyssey.game.entities.MonsterType
 import com.oreodyssey.game.world.Tiles
 
-/** Jenis misi. Lihat GAME_DESIGN.md bagian 2.1. SURVIVE = bertahan N gelombang di arena (satu kali masuk). */
-enum class MissionKind { MINE, KILL, CRAFT, DEPTH, SURVIVE }
+/**
+ * Jenis misi. Lihat GAME_DESIGN.md bagian 2.1. SURVIVE = bertahan N gelombang di arena (satu kali masuk).
+ * BOSS = kalahkan boss area; ids = indeks boss (quest/Bosses).
+ */
+enum class MissionKind { MINE, KILL, CRAFT, DEPTH, SURVIVE, BOSS }
 
 /**
  * Satu misi dalam stage.
@@ -53,7 +56,9 @@ object Stages {
                 Mission(MissionKind.MINE, "Gali tanah", 10, 20, ids = setOf(Tiles.DIRT, Tiles.GRASS, Tiles.SAND, Tiles.SNOW)),
                 Mission(MissionKind.MINE, "Tebang kayu", 5, 20, ids = setOf(Tiles.WOOD)),
                 Mission(MissionKind.CRAFT, "Buat Pedang Kayu", 1, 30, ids = setOf(Items.SWORD_WOOD)),
-                Mission(MissionKind.KILL, "Kalahkan Slime", 3, 40, monsters = setOf(MonsterType.SLIME))
+                Mission(MissionKind.KILL, "Kalahkan Slime", 3, 40, monsters = setOf(MonsterType.SLIME)),
+                // Misi puncak area Permukaan (ditambah di akhir agar indeks misi save lama tetap)
+                bossMission(0)
             )
         ),
         Stage(
@@ -83,7 +88,9 @@ object Stages {
                     Items.SHIELD_IRON, Items.SHIELD_GOLD, Items.SHIELD_DIAMOND)),
                 Mission(MissionKind.DEPTH, "Turun ke kedalaman", 40, 80),
                 // Golem Batu hanya muncul di kedalaman > 35, jadi setelah misi kedalaman 40
-                Mission(MissionKind.KILL, "Kalahkan Golem Batu", 1, 80, monsters = setOf(MonsterType.GOLEM))
+                Mission(MissionKind.KILL, "Kalahkan Golem Batu", 1, 80, monsters = setOf(MonsterType.GOLEM)),
+                // Misi puncak area Gua Batu
+                bossMission(1)
             )
         ),
         Stage(
@@ -99,6 +106,40 @@ object Stages {
                 waves = listOf(Wave(scouts = 3, drones = 0), Wave(scouts = 3, drones = 2), Wave(scouts = 4, drones = 3))
             )
         )
-        // Stage 5-7 (alien elite & Komandan Alien) menyusul di Fase 5.
+        ,
+        Stage(
+            "Sarang Kristal",
+            "Sinyal alien berdenyut dari Gua Kristal (kedalaman 90+). Ratu Kristal menjaga sarangnya.",
+            clearExp = 300,
+            missions = listOf(
+                Mission(MissionKind.DEPTH, "Turun ke Gua Kristal, kedalaman", 100, 120),
+                Mission(MissionKind.MINE, "Tambang kristal", 6, 120, ids = setOf(Tiles.CRYSTAL)),
+                Mission(MissionKind.MINE, "Tambang bijih emas", 3, 120, ids = setOf(Tiles.GOLD)),
+                bossMission(2)
+            )
+        ),
+        Stage(
+            "Jantung Magma",
+            "Panas dari Zona Inti (kedalaman 170+) makin menyengat. Titan Lava menghalangi jalan ke portal.",
+            clearExp = 400,
+            missions = listOf(
+                Mission(MissionKind.DEPTH, "Turun ke Zona Inti, kedalaman", 175, 150),
+                Mission(MissionKind.MINE, "Tambang berlian", 2, 200, ids = setOf(Tiles.DIAMOND)),
+                Mission(MissionKind.KILL, "Kalahkan monster apa saja", 8, 150),
+                bossMission(3)
+            )
+        ),
+        Stage(
+            "Portal Pulang",
+            "Keempat penjaga area tumbang. Komandan Alien menunggu di portal di dasar dunia. Keluargamu menunggu di seberang.",
+            clearExp = 500,
+            missions = listOf(bossMission(Bosses.FINAL))
+        )
     )
+
+    /** Misi kalahkan boss area (EXP = hadiah boss). */
+    private fun bossMission(i: Int): Mission {
+        val b = Bosses.get(i)
+        return Mission(MissionKind.BOSS, "Kalahkan ${b.title} (Lv ${b.level})", 1, b.exp, ids = setOf(i))
+    }
 }

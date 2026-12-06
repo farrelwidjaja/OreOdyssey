@@ -24,7 +24,9 @@ hadiah. Gaya bahasanya singkat, formal, dan selalu diawali `[SISTEM]`.
 
 ### Akhir
 Setelah Komandan Alien dikalahkan, portal pulang terbuka dan tokoh utama kembali
-berkumpul dengan keluarganya (cutscene penutup).
+berkumpul dengan keluarganya (cutscene penutup `EndingActivity`: 4 panel cerita + layar
+kemenangan **TAMAT**). Status TAMAT tersimpan di profil akun (`Profile.finished`); setelah
+itu game berlanjut dalam **mode bebas** di dunia yang sama.
 
 ### Nada
 Petualangan hangat dengan sedikit ketegangan. Motivasi emosional = **keluarga**.
@@ -60,7 +62,7 @@ Dunia asing terasa sepi di awal, lalu makin "hidup" seiring pemain makin kuat.
   | DEPTH   | Turun ke kedalaman 15                 | Fase 1        |
   | COLLECT | Kumpulkan 5 Gel Slime                 | Fase berikut  |
   | SURVIVE | Bertahan 3 gelombang alien            | Fase 2 ✅     |
-  | BOSS    | Kalahkan boss stage                   | Fase 5        |
+  | BOSS    | Kalahkan boss area (misi puncak stage) | Fase 5 ✅    |
 - Menyelesaikan misi memberi **EXP**. Menyelesaikan seluruh misi stage memberi
   **bonus EXP** dan membuka stage berikutnya.
 
@@ -69,11 +71,27 @@ Dunia asing terasa sepi di awal, lalu makin "hidup" seiring pemain makin kuat.
 - Level maksimum: 50.
 - Bonus level (dasar): **HP maksimum +10 per level** (HP dasar 100). Naik level
   memulihkan HP penuh.
-- Bonus level lanjutan (ATK/DEF) datang bersama sistem equipment (Fase 3).
+- **Serangan +4% per level** untuk semua senjata (pedang/tinju, panah, tongkat):
+  `damage = round(dasar × (100 + 4·(L−1)) / 100)` → Lv 1 = 100%, Lv 10 = 136%, Lv 20 = 176%.
+- Rumus kekuatan pemain per level: **HP maks = 100 + 10·(L−1) + bonus armor**,
+  **damage = dasar senjata × (1 + 0,04·(L−1))**. Level tampil di HUD seperti biasa.
 
 ### 2.3 Mode Mining
-- Dunia 2D prosedural (bioma gurun / hutan / tundra, lapisan ore makin langka makin
-  dalam). Siang/malam memengaruhi jenis & jumlah monster.
+- Dunia 2D prosedural **1080 × 320 tile** (2,4× luas dunia lama 720 × 200). Permukaan
+  punya bioma gurun / hutan / tundra; bawah tanah dibagi **4 area** menurut kedalaman
+  (`world/Zones.kt`). Siang/malam memengaruhi jenis & jumlah monster.
+
+  | Area            | Kedalaman | Ciri                                   | Monster |
+  |-----------------|-----------|----------------------------------------|---------|
+  | Permukaan       | 0–11      | bioma, pohon, kolam dangkal            | ×1,00   |
+  | Gua Batu        | 12–89     | gua cacing, jamur, tembaga/besi/emas   | ×1,00   |
+  | Gua Kristal     | 90–169    | dinding kristal, kristal (≥90), berlian (≥130) | ×1,35 |
+  | Zona Inti Lava  | 170–dasar | kantong lava, berlian dekat lava       | ×1,75   |
+
+  Pengali monster = HP & damage monster biasa di area itu.
+- Peta (M) memperlihatkan **seluruh dunia tanpa kabut** di atas latar gradien malam,
+  dengan garis & nama area, penanda tiap boss (ikon + nama + level; ✓/pudar bila
+  sudah kalah, tersegel untuk boss terakhir) dan penanda pemain. Zoom +/- tetap ada.
 - Tujuan: mengumpulkan material untuk crafting/upgrade, menemukan chest, dan bersantai
   di sela stage. Mining tidak punya batas waktu.
 
@@ -97,11 +115,35 @@ Pemain yang malas crafting tetap bisa maju:
 | 2     | Jejak di Bawah Tanah     | Monster gua, laba-laba, kedalaman   | Batu / Tembaga       |
 | 3     | Malam Para Penjaga       | Zombie, skeleton, golem, kedalaman 40 | Tembaga / Besi       |
 | 4     | Pengintai dari Langit    | Alien Scout & Drone (Fase 2)        | Besi                 |
-| 5     | Sarang Logam             | Gelombang alien + mini-boss         | Besi / Emas          |
-| 6     | Gerbang Retak            | Alien elite                         | Emas / Berlian       |
+| 5     | Sarang Kristal           | Gua Kristal (×1,35), boss Vyrex     | Emas / Kristal       |
+| 6     | Jantung Magma            | Zona Inti Lava (×1,75), boss Magmor | Kristal / Berlian    |
 | 7     | Portal Pulang (FINAL)    | **Komandan Alien** (boss terakhir)  | Berlian              |
 
-HP & damage musuh naik per stage. Boss punya beberapa fase serangan.
+HP & damage musuh naik per area. Boss punya pola serangan khas.
+
+### 2.7 Area & Boss
+Tiap area punya **satu boss alien unik** di **arena khusus** (ruang 31 × 12 tile dengan
+pintu di kedua sisi; arena permukaan berupa dataran rata). Boss muncul saat pemain
+masuk arena dan belum mengalahkannya. Misi puncak stage = kalahkan boss area itu;
+stage berikutnya terbuka setelah boss kalah. Boss yang dikalahkan di luar misi
+aktifnya tetap tercatat dan memberi EXP bonus.
+
+| # | Boss                               | Area           | Lv | HP   | Dmg | Pola khas                         | Stage |
+|---|------------------------------------|----------------|----|------|-----|-----------------------------------|-------|
+| 1 | Zorgath, Pemburu Kawah             | Permukaan      | 3  | 240  | 18  | terjang cepat 2,4×                | 1     |
+| 2 | Krell, Penggali Baja               | Gua Batu       | 5  | 480  | 30  | lompat-hantam (gelombang kejut)   | 3     |
+| 3 | Vyrex, Ratu Kristal                | Gua Kristal    | 7  | 680  | 38  | terbang, menukik                  | 5     |
+| 4 | Magmor, Titan Lava                 | Zona Inti Lava | 9  | 900  | 46  | terjang + hantam bergantian       | 6     |
+| 5 | Komandan Xal'Vorr, Penjaga Portal  | dasar dunia    | 12 | 1300 | 52  | fase 2 (≤50% HP): 1,3× cepat, panggil 2 drone | 7 |
+
+- **Boss terakhir**: arena di dasar dunia (baris terbawah, Zona Inti) dengan **portal
+  pulang**. Portal **tersegel** sampai keempat boss area kalah. Setelah itu Komandan
+  muncul saat pemain masuk arena; mengalahkannya membuka portal lalu ending.
+- **Hadiah boss** (dijamin, lewat `Inventory.add`; tas penuh → pesan "Tas penuh!"):
+  Zorgath = Pedang Batu + 2 Ramuan + 60 koin; Krell = Pedang Besi + Perisai Tembaga +
+  6 Bijih Besi + 150 koin; Vyrex = Pedang Emas + Helm Kristal + 8 Kristal + 3 Ramuan +
+  300 koin; Magmor = Perisai & Zirah Kristal + 2 Berlian + 3 Ramuan + 500 koin;
+  Komandan = 5 Berlian + 5 Ramuan + 1000 koin. Gear terbaik (berlian) tetap dari crafting.
 
 ---
 
@@ -116,12 +158,17 @@ HP & damage musuh naik per stage. Boss punya beberapa fase serangan.
 | Akun & profil     | `data/Store.kt`, `data/Profile.kt`     |
 | Cerita & misi     | `quest/Stages.kt`, `quest/Progress.kt` (Fase 1) |
 | Intro cerita      | `IntroActivity.kt`, `res/layout/activity_intro.xml` (Fase 1) |
+| Area & boss       | `world/Zones.kt`, `quest/Bosses.kt`, `core/BossDirector.kt` |
+| Ending            | `EndingActivity.kt` (memakai layout intro) |
 
 Aturan:
 - Semua logika game berjalan di **game thread** di dalam `synchronized(lock)` milik
   `GameView`. UI diperbarui lewat `GameView.Listener` (di-`post` ke main thread).
-- Progres misi/level disimpan di **file save yang sama** dengan dunia (format versi 3: + seed dunia).
-  Save versi 1 tetap bisa dibaca (progres mulai dari awal).
+- Progres misi/level disimpan di **file save yang sama** dengan dunia (format versi 4:
+  + versi tata letak dunia; snapshot progres + `bossMask`). Save versi 1–3 tetap bisa
+  dibaca: dunia lama dimuat apa adanya (720 × 200, tanpa area & arena boss) dan game
+  menawarkan **DUNIA BARU (PROGRES TETAP)** — sekali saat dimuat dan lewat menu pause.
+  Level, EXP, stage, boss yang kalah, isi tas, dan koin dipertahankan.
 - Data stage/misi bersifat **data-driven** (`quest/Stages.kt`): menambah stage cukup
   menambah entri, bukan mengubah logika.
 
@@ -173,10 +220,14 @@ Angka musuh alien (skill progression-balance, ±30% di atas musuh Stage 3):
 - Tabel drop monster diperluas: peluang equipment jadi, rarity (Biasa/Langka/Epik).
 - Misi COLLECT.
 
-### Fase 5 — Stage Lanjut & Boss Terakhir
-- Stage 5–6 dengan alien elite & mini-boss.
-- Stage 7: **Komandan Alien** — pola serangan bertahap (multi-fase), arena khusus.
-- Cutscene penutup: pulang & berkumpul dengan keluarga.
+### Fase 5 — Area, Boss & Boss Terakhir ✅ (dikerjakan)
+- [x] Dunia 2,4× lebih luas, 4 area menurut kedalaman, monster area dalam lebih kuat.
+- [x] 4 boss area + Komandan Alien (multi-fase), masing-masing di arena khusus.
+- [x] Stage 5–6 (area Kristal & Inti), Stage 7 = boss terakhir; misi BOSS.
+- [x] Kekuatan pemain per level (HP +10, serangan +4%).
+- [x] Peta tanpa kabut dengan penanda boss & pemain.
+- [x] Ending: portal terbuka → pulang → TAMAT (tersimpan di profil) → mode bebas.
+- [x] Save v4 + tawaran dunia baru untuk save lama.
 
 ### Fase 6 — Polish
 - Balancing kurva kesulitan & EXP, audio/musik per mode, efek visual level-up.

@@ -35,6 +35,19 @@ object Tiles {
     const val LAVA      = 60  // cairan lava pijar (tidak padat, damage)
     const val CRYSTAL   = 61  // kristal ungu bercahaya (padat, drop koin/permata)
     const val MOSS_STONE = 62 // batu gua berlumut (padat)
+    const val PORTAL    = 63  // portal pulang di dasar dunia (tidak padat, tidak bisa ditambang)
+}
+
+/**
+ * Arena boss di dunia tambang (layout v2). Interior = kolom [left..right], baris [top..floorY-1];
+ * floorY = baris lantai padat. [boss] = indeks di quest/Bosses.
+ */
+class BossSite(val boss: Int, val cx: Int, val floorY: Int, val halfW: Int, val h: Int) {
+    val left get() = cx - halfW
+    val right get() = cx + halfW
+    val top get() = floorY - h
+    /** Pemain dianggap masuk arena bila tile-nya di dalam interior (+1 tile toleransi). */
+    fun contains(tx: Int, ty: Int) = tx in left - 1..right + 1 && ty in top - 1..floorY
 }
 
 /** Jenis biome permukaan untuk tiap kolom */
@@ -48,7 +61,7 @@ enum class UndergroundBiome {
     LAVA_CAVERN      // Gua magma (kantung lava, batuan panas dasar bumi)
 }
 
-class WorldMap(val width: Int = 720, val height: Int = 200) {
+class WorldMap(val width: Int = DEFAULT_WIDTH, val height: Int = DEFAULT_HEIGHT) {
 
     private val tiles   = Array(width) { ByteArray(height) }
     private val surface = IntArray(width)
@@ -67,7 +80,23 @@ class WorldMap(val width: Int = 720, val height: Int = 200) {
     var currentSeed: Long = 0L
         private set
 
+    /**
+     * Versi tata letak dunia. 1 = dunia lama (720x200, tanpa area & arena boss),
+     * 2 = dunia berzona dengan arena boss & portal. Disimpan di save v4.
+     */
+    var layout = LAYOUT_ZONED
+        private set
+
+    /** Arena boss (kosong untuk dunia lama / arena stage). Dihitung ulang dari permukaan setelah load. */
+    val bossSites = ArrayList<BossSite>(SITE_FRACTION.size)
+    val hasBossSites: Boolean get() = bossSites.isNotEmpty()
+
     companion object {
+        // Dunia baru 1080 x 320 (2,4x luas dunia lama 720 x 200)
+        const val DEFAULT_WIDTH = 1080
+        const val DEFAULT_HEIGHT = 320
+        const val LAYOUT_OLD = 1
+        const val LAYOUT_ZONED = 2
         const val BASE_SURFACE = 50
 
         // Sebaran bijih per kedalaman (kedalaman = baris di bawah permukaan kolom).
@@ -75,38 +104,46 @@ class WorldMap(val width: Int = 720, val height: Int = 200) {
         const val COPPER_SHALLOW_MAX = 55        // tembaga melimpah sampai kedalaman ini
         const val COPPER_SHALLOW_CHANCE = 0.026f
         const val COPPER_DEEP_CHANCE = 0.005f    // lebih dalam: tembaga jarang
-        const val CRYSTAL_MIN_DEPTH = 50         // kristal hanya di gua kristal sedalam ini
+        const val CRYSTAL_MIN_DEPTH = Zones.CRYSTAL_DEPTH   // kristal hanya di area Gua Kristal
         const val CRYSTAL_CHANCE = 0.05f
-        const val DIAMOND_LAVA_ROWS = 30         // gua lava di 30 baris terbawah dunia: berlian lebih sering
+        const val DIAMOND_MIN_DEPTH = 130        // berlian biasa: separuh bawah Gua Kristal ke bawah
+        const val DIAMOND_LAVA_ROWS = 40         // gua lava di 40 baris terbawah dunia: berlian lebih sering
         const val DIAMOND_LAVA_CHANCE = 0.008f
+
+        // Arena boss: posisi x (pecahan lebar dunia) & kedalaman lantai per area.
+        // 0 Permukaan, 1 Gua Batu, 2 Gua Kristal, 3 Zona Inti, 4 Portal (boss terakhir, di dasar dunia)
+        private val SITE_FRACTION = floatArrayOf(0.30f, 0.70f, 0.22f, 0.80f, 0.50f)
+        private val SITE_DEPTH = intArrayOf(0, 50, 128, 210, -1)
+        private const val SITE_HALF_W = 15
+        private const val SITE_H = 12
+        private const val FINAL_HALF_W = 18
+        private const val FINAL_H = 14
+        const val FINAL_SITE = 4
         private const val POND_RADIUS = 3
         private const val ARENA_FLOOR_DEPTH = 12   // lantai arena = height - 12
         private const val ARENA_PLATFORMS = 4
     }
 
     /**
-     * Menentukan bioma bawah tanah menggunakan sampling Simplex Noise 2D.
+     * Bioma bawah tanah mengikuti area (lihat [Zones]) + variasi Simplex Noise 2D di dalam area:
+     * Gua Batu = gua standar dengan kantung gua jamur, Gua Kristal = gua kristal (sedikit jamur),
+     * Zona Inti = gua lava (sedikit gua standar). Hanya dipakai saat generasi dunia.
      */
     fun getUndergroundBiome(x: Int, y: Int): UndergroundBiome {
-        val s = surfaceY(x)
-        val depth = y - s
+        val depth = y - surfaceY(x)
         if (depth <= 10) return UndergroundBiome.STANDARD_CAVE
 
         val nx = x.toDouble() / 45.0
         val ny = y.toDouble() / 35.0
-        val noiseVal = SimplexNoise.noise2(currentSeed + 777L, nx, ny)
-
-        // Gua Lava di kedalaman ekstrem (> 38 blok)
-        if (depth > 38 && noiseVal > 0.12f) {
-            return UndergroundBiome.LAVA_CAVERN
-        }
-
-        // Variasi bioma sekunder (Kristal vs Jamur)
         val bNoise = SimplexNoise.noise2(currentSeed + 333L, nx * 0.8, ny * 0.8)
-        return when {
-            bNoise > 0.22f -> UndergroundBiome.CRYSTAL_CAVE
-            bNoise < -0.22f -> UndergroundBiome.MUSHROOM_GROTTO
-            else -> UndergroundBiome.STANDARD_CAVE
+        return when (Zones.at(depth)) {
+            Zone.SURFACE, Zone.STONE_CAVE ->
+                if (bNoise < -0.22f) UndergroundBiome.MUSHROOM_GROTTO else UndergroundBiome.STANDARD_CAVE
+            Zone.CRYSTAL_CAVE ->
+                if (bNoise < -0.4f) UndergroundBiome.MUSHROOM_GROTTO else UndergroundBiome.CRYSTAL_CAVE
+            Zone.CORE ->
+                if (SimplexNoise.noise2(currentSeed + 777L, nx, ny) > -0.3f) UndergroundBiome.LAVA_CAVERN
+                else UndergroundBiome.STANDARD_CAVE
         }
     }
 
@@ -211,14 +248,18 @@ class WorldMap(val width: Int = 720, val height: Int = 200) {
                 if (tile == Tiles.STONE || tile == Tiles.MOSS_STONE) {
                     val d = wy - surfY
                     val crystal = uBiome == UndergroundBiome.CRYSTAL_CAVE
-                    val diamondChance = if (crystal) 0.005f else 0.002f
+                    val diamondChance = when (uBiome) {
+                        UndergroundBiome.CRYSTAL_CAVE -> 0.003f
+                        UndergroundBiome.LAVA_CAVERN -> 0.004f
+                        else -> 0.002f
+                    }
                     val goldChance = if (crystal) 0.015f else 0.007f
                     val nearLava = uBiome == UndergroundBiome.LAVA_CAVERN && wy >= height - DIAMOND_LAVA_ROWS
                     val copperChance = if (d <= COPPER_SHALLOW_MAX) COPPER_SHALLOW_CHANCE else COPPER_DEEP_CHANCE
 
                     val ore = when {
                         nearLava && rnd.nextFloat() < DIAMOND_LAVA_CHANCE -> Tiles.DIAMOND
-                        d > 105 && rnd.nextFloat() < diamondChance -> Tiles.DIAMOND
+                        d > DIAMOND_MIN_DEPTH && rnd.nextFloat() < diamondChance -> Tiles.DIAMOND
                         d > 65  && rnd.nextFloat() < goldChance    -> Tiles.GOLD
                         d > 35  && rnd.nextFloat() < 0.015f        -> Tiles.IRON
                         d > 12  && rnd.nextFloat() < 0.022f        -> Tiles.COAL
@@ -235,8 +276,8 @@ class WorldMap(val width: Int = 720, val height: Int = 200) {
                     val cn = SimplexNoise.noise2(seed + 999L, nx, ny)
                     if (cn > 0.20f) {
                         tile = when {
-                            // Kantung lava di dasar gua lava
-                            uBiome == UndergroundBiome.LAVA_CAVERN && wy > surfY + 40 && wy > height - 18 && cn > 0.32f ->
+                            // Kantung lava di gua lava Zona Inti (bagian gua yang paling "dalam" noise-nya)
+                            uBiome == UndergroundBiome.LAVA_CAVERN && wy - surfY > Zones.CORE_DEPTH + 8 && cn > 0.32f ->
                                 Tiles.LAVA
                             else -> Tiles.AIR
                         }
@@ -262,7 +303,10 @@ class WorldMap(val width: Int = 720, val height: Int = 200) {
 
     fun generate(seed: Long) {
         currentSeed = seed
+        layout = LAYOUT_ZONED
         val rnd = Random(seed)
+        // Jumlah gua cacing & peti mengikuti luas dunia (patokan: 50 gua & 30 peti untuk 720 x 200)
+        val areaScale = (width.toFloat() * height) / (720f * 200f)
         for (row in explored) row.fill(0)
         chunkCache.clear()
 
@@ -314,7 +358,7 @@ class WorldMap(val width: Int = 720, val height: Int = 200) {
         for (x in 0 until width) if (pond[x]) set(x, surface[x], Tiles.WATER)
 
         // ── 5) Worm Caves Tambahan ───────────────────────────────────────────
-        repeat(50) {
+        repeat((50 * areaScale).toInt()) {
             var cx = rnd.nextInt(width)
             var cy = BASE_SURFACE + 18 + rnd.nextInt(height - BASE_SURFACE - 30)
             repeat(100) {
@@ -339,8 +383,9 @@ class WorldMap(val width: Int = 720, val height: Int = 200) {
 
         // ── 6b) Peti Harta Karun di Gua ───────────────────────────────────────
         var chestsPlaced = 0
-        for (attempt in 0 until 500) {
-            if (chestsPlaced >= 30) break
+        val maxChests = (30 * areaScale).toInt()
+        for (attempt in 0 until maxChests * 17) {
+            if (chestsPlaced >= maxChests) break
             val cx = rnd.nextInt(10, width - 10)
             val cy = rnd.nextInt(BASE_SURFACE + 20, height - 5)
             if (get(cx, cy) == Tiles.AIR && isSolid(cx, cy + 1) && get(cx - 1, cy) == Tiles.AIR) {
@@ -351,6 +396,10 @@ class WorldMap(val width: Int = 720, val height: Int = 200) {
 
         // ── 7) Vegetasi Permukaan (Pohon, Kaktus) ─────────────────────────────
         growVegetation(rnd)
+
+        // ── 7b) Arena boss tiap area + ruang portal di dasar dunia ────────────
+        computeBossSites()
+        for (i in bossSites.indices) carveBossSite(bossSites[i])
 
         // ── 8) Isi cache awal di sekitar spawn (tengah dunia) ─────────────────
         val spawnCx = (width / 2) / Chunk.SIZE
@@ -364,6 +413,7 @@ class WorldMap(val width: Int = 720, val height: Int = 200) {
      */
     fun generateArena(seed: Long) {
         currentSeed = seed
+        bossSites.clear()
         val rnd = Random(seed)
         chunkCache.clear()
         for (x in 0 until width) { tiles[x].fill(Tiles.AIR.toByte()); explored[x].fill(1); biome[x] = Biome.FOREST }
@@ -391,6 +441,91 @@ class WorldMap(val width: Int = 720, val height: Int = 200) {
             val px = width * (i + 1) / (ARENA_PLATFORMS + 1) + rnd.nextInt(-3, 4)
             val py = floor - 4 - rnd.nextInt(0, 3)
             for (dx in -2..2) if (px + dx in 2 until width - 2) tiles[px + dx][py] = Tiles.PLANK.toByte()
+        }
+    }
+
+    // ===================== Arena boss =====================
+    /**
+     * Posisi arena boss: x tetap (pecahan lebar dunia), lantai = permukaan kolom tengah + kedalaman area.
+     * Hanya bergantung pada lebar/tinggi & permukaan (ikut tersimpan), jadi bisa dihitung ulang setelah load.
+     * Arena yang tidak muat (dunia kecil, mis. di tes) dilewati.
+     */
+    private fun computeBossSites() {
+        bossSites.clear()
+        for (i in SITE_FRACTION.indices) {
+            val isFinal = i == FINAL_SITE
+            val halfW = if (isFinal) FINAL_HALF_W else SITE_HALF_W
+            val h = if (isFinal) FINAL_H else SITE_H
+            val cx = (width * SITE_FRACTION[i]).toInt().coerceIn(halfW + 12, width - halfW - 13)
+            val floorY = if (isFinal) height - 3 else surface[cx] + SITE_DEPTH[i]
+            if (floorY + 2 >= height || floorY - h < 2) continue
+            if (i != 0 && floorY - h - 2 <= BASE_SURFACE + 20) continue   // arena gua harus di bawah permukaan
+            bossSites.add(BossSite(i, cx, floorY, halfW, h))
+        }
+    }
+
+    private fun surfaceTileFor(b: Biome) = when (b) { Biome.DESERT -> Tiles.SAND; Biome.TUNDRA -> Tiles.SNOW; Biome.FOREST -> Tiles.GRASS }
+    private fun subTileFor(b: Biome) = if (b == Biome.DESERT) Tiles.SAND else Tiles.DIRT
+
+    /** Ubah tinggi permukaan satu kolom: kosongkan di atasnya (pohon ikut hilang), timbun tanah di bawahnya. */
+    private fun setColumnSurface(x: Int, ns: Int) {
+        if (x !in 0 until width) return
+        val old = surface[x]
+        val b = biome[x]
+        for (y in 0 until ns) tiles[x][y] = Tiles.AIR.toByte()
+        tiles[x][ns] = surfaceTileFor(b).toByte()
+        for (y in ns + 1..minOf(height - 1, maxOf(old, ns) + 4)) {
+            val t = tiles[x][y].toInt() and 0xFF
+            if (t == Tiles.AIR || t == Tiles.WATER || t == Tiles.WOOD || t == Tiles.LEAVES || t == Tiles.CACTUS ||
+                t == Tiles.DEAD_WOOD || t == Tiles.SNOW || t == Tiles.GRASS) tiles[x][y] = subTileFor(b).toByte()
+        }
+        surface[x] = ns
+    }
+
+    private fun carveBossSite(s: BossSite) {
+        if (s.boss == 0) { carveSurfaceSite(s); return }
+        // Lantai & dinding khas area. Kristal hanya sebagai hiasan jarang (bukan tambang kristal gratis).
+        val wallTile = if (s.boss == 1) Tiles.MOSS_STONE else Tiles.STONE
+        // Singkirkan lava di sekitar arena supaya pintu tidak langsung menghadap kolam lava
+        for (x in s.left - 4..s.right + 4) for (y in s.top - 4..s.floorY + 3) {
+            if (x in 0 until width && y in 0 until height && (tiles[x][y].toInt() and 0xFF) == Tiles.LAVA)
+                tiles[x][y] = Tiles.STONE.toByte()
+        }
+        for (x in s.left - 1..s.right + 1) for (y in s.top - 1..s.floorY + 1) {
+            if (x !in 0 until width || y !in 0 until height) continue
+            val side = x == s.left - 1 || x == s.right + 1
+            val floor = y >= s.floorY
+            val door = side && y >= s.floorY - 3 && y < s.floorY      // pintu 3 tile di kedua sisi
+            val t = when {
+                floor -> if (s.boss == 2 && (x - s.cx) % 6 == 0) Tiles.CRYSTAL else Tiles.STONE
+                door -> Tiles.AIR
+                side || y == s.top - 1 -> wallTile
+                else -> Tiles.AIR
+            }
+            tiles[x][y] = t.toByte()
+        }
+        if (s.boss == FINAL_SITE) {
+            // Gerbang portal 3 x 5 di tengah ruangan
+            for (dx in -1..1) for (y in s.floorY - 5 until s.floorY) tiles[s.cx + dx][y] = Tiles.PORTAL.toByte()
+        }
+    }
+
+    /** Arena permukaan: lahan rata (lokasi jatuhnya kapal alien) dengan landai di kedua sisi. */
+    private fun carveSurfaceSite(s: BossSite) {
+        val g = s.floorY
+        val edge = 3
+        val ramp = 8
+        for (x in s.left - edge..s.right + edge) {
+            setColumnSurface(x, g)
+            // Puing kapal alien (batu berlumut, bukan kristal: kristal hanya di Gua Kristal)
+            if ((x - s.cx) % 5 == 0 && x in 0 until width) tiles[x][g] = Tiles.MOSS_STONE.toByte()
+        }
+        for (k in 1..ramp) {
+            val t = k / (ramp + 1f)
+            val lx = s.left - edge - k
+            val rx = s.right + edge + k
+            if (lx in 0 until width) setColumnSurface(lx, (g + (surface[lx] - g) * t).roundToInt())
+            if (rx in 0 until width) setColumnSurface(rx, (g + (surface[rx] - g) * t).roundToInt())
         }
     }
 
@@ -474,7 +609,7 @@ class WorldMap(val width: Int = 720, val height: Int = 200) {
         val t = get(x, y)
         return t != Tiles.AIR && t != Tiles.WOOD && t != Tiles.LEAVES &&
                t != Tiles.WATER && t != Tiles.CACTUS && t != Tiles.DEAD_WOOD &&
-               t != Tiles.MUSHROOM && t != Tiles.LAVA
+               t != Tiles.MUSHROOM && t != Tiles.LAVA && t != Tiles.PORTAL
     }
 
     /** Tile yang melukai saat disentuh */
@@ -514,11 +649,25 @@ class WorldMap(val width: Int = 720, val height: Int = 200) {
 
     fun read(inp: DataInputStream): Boolean {
         if (inp.readInt() != width || inp.readInt() != height) return false
+        readBody(inp)
+        return true
+    }
+
+    /** Baca isi dunia setelah ukuran (lebar, tinggi) dibaca & dicocokkan oleh pemanggil. */
+    fun readBody(inp: DataInputStream) {
         for (x in 0 until width) { inp.readFully(tiles[x]); inp.readFully(explored[x]) }
         for (x in 0 until width) surface[x] = inp.readInt()
         computeBiomes()
         chunkCache.clear()
-        return true
+        layout = LAYOUT_OLD          // pemanggil memulihkan layout dari save (v4+) lewat restoreLayout()
+        bossSites.clear()
+    }
+
+    /** Pulihkan versi tata letak dari save. Dunia berzona menghitung ulang posisi arena boss. */
+    fun restoreLayout(l: Int) {
+        layout = l
+        bossSites.clear()
+        if (l >= LAYOUT_ZONED) computeBossSites()
     }
 
     /** Pulihkan seed dunia dari save (v3+). Save lama tanpa seed tetap jalan; hanya bioma bawah tanah yang dihitung dari seed 0. */

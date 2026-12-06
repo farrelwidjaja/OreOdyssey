@@ -33,7 +33,7 @@
                     android:id="@+id/etNick"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:hint="Nickname"
+                    android:hint="Nama karakter (tampil di atas karakter)"
                     android:imeOptions="flagNoExtractUi"
                     android:inputType="text"
                     android:maxLength="12"

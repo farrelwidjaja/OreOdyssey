@@ -66,6 +66,40 @@
                     android:textColor="#9AA3B8"
                     android:textSize="11sp" />
 
+                <!-- Pilih mode: MASUK (akun terdaftar) atau BUAT AKUN (akun baru) -->
+                <LinearLayout
+                    android:id="@+id/modeTabs"
+                    android:layout_width="300dp"
+                    android:layout_height="30dp"
+                    android:layout_marginTop="8dp"
+                    android:background="@drawable/bg_tab_track"
+                    android:orientation="horizontal"
+                    android:padding="3dp">
+
+                    <TextView
+                        android:id="@+id/tabLogin"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_tab_selected"
+                        android:fontFamily="@font/fredoka_semibold"
+                        android:gravity="center"
+                        android:text="MASUK"
+                        android:textColor="#FFFFFF"
+                        android:textSize="13sp" />
+
+                    <TextView
+                        android:id="@+id/tabRegister"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1"
+                        android:fontFamily="@font/fredoka_semibold"
+                        android:gravity="center"
+                        android:text="BUAT AKUN"
+                        android:textColor="#9AA3B8"
+                        android:textSize="13sp" />
+                </LinearLayout>
+
                 <EditText
                     android:id="@+id/etUser"
                     android:layout_width="300dp"
@@ -101,6 +135,58 @@
                     android:textCursorDrawable="@null"
                     android:textSize="14sp" />
 
+                <!-- Mode BUAT AKUN: kekuatan password + aturan yang belum terpenuhi -->
+                <ProgressBar
+                    android:id="@+id/pbStrength"
+                    style="@android:style/Widget.ProgressBar.Horizontal"
+                    android:layout_width="300dp"
+                    android:layout_height="5dp"
+                    android:layout_marginTop="6dp"
+                    android:max="4"
+                    android:progress="0"
+                    android:progressDrawable="@drawable/pw_strength_bar"
+                    android:visibility="gone" />
+
+                <TextView
+                    android:id="@+id/tvPwRules"
+                    android:layout_width="300dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="3dp"
+                    android:fontFamily="@font/nunito_semibold"
+                    android:lineSpacingExtra="1dp"
+                    android:textColor="#9AA3B8"
+                    android:textSize="11sp"
+                    android:visibility="gone" />
+
+                <EditText
+                    android:id="@+id/etPass2"
+                    android:layout_width="300dp"
+                    android:layout_height="38dp"
+                    android:layout_marginTop="8dp"
+                    android:background="@drawable/bg_login_input"
+                    android:hint="Ulangi password"
+                    android:imeOptions="flagNoExtractUi"
+                    android:inputType="textPassword"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:textColor="#FFFFFF"
+                    android:textColorHint="#6B7591"
+                    android:fontFamily="@font/nunito_semibold"
+                    android:textCursorDrawable="@null"
+                    android:textSize="14sp"
+                    android:visibility="gone" />
+                <!-- Pesan error / info: tepat di bawah kolom isian agar selalu terlihat -->
+                <TextView
+                    android:id="@+id/tvMsg"
+                    android:visibility="gone"
+                    android:layout_width="300dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:fontFamily="@font/nunito_semibold"
+                    android:gravity="center"
+                    android:textColor="#FF8A80"
+                    android:textSize="12sp" />
+
                 <LinearLayout
                     android:layout_width="300dp"
                     android:layout_height="wrap_content"
@@ -111,7 +197,6 @@
                         android:id="@+id/btnLogin"
                         android:layout_width="0dp"
                         android:layout_height="36dp"
-                        android:layout_marginEnd="6dp"
                         android:layout_weight="1"
                         android:background="@drawable/bg_btn_primary"
                         android:minWidth="0dp"
@@ -127,21 +212,22 @@
                         android:id="@+id/btnRegister"
                         android:layout_width="0dp"
                         android:layout_height="36dp"
-                        android:layout_marginStart="6dp"
                         android:layout_weight="1"
-                        android:background="@drawable/bg_btn_slate"
+                        android:background="@drawable/bg_btn_primary"
                         android:minWidth="0dp"
                         android:minHeight="0dp"
                         android:fontFamily="@font/fredoka_semibold"
                         android:stateListAnimator="@animator/login_btn_press"
                         android:text="BUAT AKUN"
-                        android:textColor="#E0E4F0"
+                        android:textColor="#FFFFFF"
                         android:textSize="15sp"
-                        android:textStyle="normal" />
+                        android:textStyle="normal"
+                        android:visibility="gone" />
                 </LinearLayout>
 
                 <!-- Pemisah "ATAU" -->
                 <LinearLayout
+                    android:id="@+id/orDivider"
                     android:layout_width="300dp"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
@@ -203,15 +289,6 @@
                     android:textColor="#B0B8CC"
                     android:textSize="14sp" />
 
-                <TextView
-                    android:id="@+id/tvMsg"
-                    android:layout_width="300dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="2dp"
-                    android:fontFamily="@font/nunito_semibold"
-                    android:gravity="center"
-                    android:textColor="#FF8A80"
-                    android:textSize="12sp" />
 
                 <TextView
                     android:layout_width="wrap_content"

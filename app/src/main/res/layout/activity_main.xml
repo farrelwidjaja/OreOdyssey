@@ -690,10 +690,17 @@
             android:text="GAME BARU (hapus save)" />
 
         <Button
+            android:id="@+id/btnNewWorldKeep"
+            android:layout_width="240dp"
+            android:layout_height="wrap_content"
+            android:text="DUNIA BARU (PROGRES TETAP)"
+            android:visibility="gone" />
+
+        <Button
             android:id="@+id/btnChar"
             android:layout_width="240dp"
             android:layout_height="wrap_content"
-            android:text="UBAH KARAKTER" />
+            android:text="UBAH KARAKTER &amp; NAMA" />
 
         <Button
             android:id="@+id/btnStory"

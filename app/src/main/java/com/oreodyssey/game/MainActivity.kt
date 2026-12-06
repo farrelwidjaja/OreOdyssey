@@ -34,6 +34,12 @@ import com.oreodyssey.game.ui.CharacterPreview
 import com.oreodyssey.game.ui.TileRenderer
 import com.oreodyssey.game.core.GameView
 import com.oreodyssey.game.data.CloudAutoSync
+import android.app.AlertDialog
+import android.text.InputFilter
+import android.text.InputType
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
+import android.widget.FrameLayout
 import com.oreodyssey.game.ui.ItemIcons
 import com.oreodyssey.game.data.CloudSaveManager
 import com.oreodyssey.game.data.CloudSavePayload
@@ -143,6 +149,9 @@ class MainActivity : AppCompatActivity(), GameView.Listener {
 
         charAvatar.profile = profile
         tvPlayerNick.text = profile.nick
+        // Ketuk avatar / nama di HUD = ganti nama karakter (progres tidak berubah)
+        charAvatar.setOnClickListener { showRenameDialog() }
+        tvPlayerNick.setOnClickListener { showRenameDialog() }
         tvCoins.text = "🪙 ${profile.coins}"
         tvBagCoins.text = "🪙 ${profile.coins}"
 
@@ -252,6 +261,7 @@ class MainActivity : AppCompatActivity(), GameView.Listener {
             startActivity(Intent(this, CharacterActivity::class.java).putExtra("edit", true))
         }
         btnStory.setOnClickListener { startActivity(Intent(this, IntroActivity::class.java)) }
+        findViewById<Button>(R.id.btnNewWorldKeep).setOnClickListener { confirmNewWorldKeepProgress() }
         findViewById<Button>(R.id.btnCloudSync).setOnClickListener { doCloudSync() }
         btnExit.setOnClickListener {
             gameView.saveNow()
@@ -322,6 +332,9 @@ class MainActivity : AppCompatActivity(), GameView.Listener {
             KeyEvent.KEYCODE_J, KeyEvent.KEYCODE_X -> { gameView.setAttack(down); return true }   // SERANG
             KeyEvent.KEYCODE_B -> { if (first) gameView.toggleBag(); return true }
             KeyEvent.KEYCODE_M -> { if (first) gameView.toggleMap(); return true }
+            // Alat uji khusus build debug (tidak ada di rilis): F9 = ke arena boss berikutnya, F10 = kalahkan boss aktif
+            KeyEvent.KEYCODE_F9 -> { if (first && BuildConfig.DEBUG) gameView.debugTeleportToNextBoss(); return true }
+            KeyEvent.KEYCODE_F10 -> { if (first && BuildConfig.DEBUG) gameView.debugDefeatActiveBoss(); return true }
             KeyEvent.KEYCODE_ESCAPE -> {
                 if (first) when (gameView.state) {
                     GameState.PLAYING -> gameView.pauseGame()
@@ -403,7 +416,53 @@ class MainActivity : AppCompatActivity(), GameView.Listener {
     }
 
     override fun onAutoSaved(important: Boolean) {
+        saveProfileNow()                  // profil (nama, kustomisasi, koin) ikut autosave
         pushCloud(force = important)
+    }
+
+    /** Simpan profil akun (tamu tidak punya penyimpanan). */
+    private fun saveProfileNow() {
+        val id = Session.accountId ?: return
+        Session.profile = gameView.profile
+        Store.saveProfile(this, id, gameView.profile)
+    }
+
+    // ===================== Ganti nama karakter =====================
+    private fun showRenameDialog() {
+        val input = EditText(this).apply {
+            setText(gameView.profile.nick)
+            setSelection(text.length)
+            filters = arrayOf(InputFilter.LengthFilter(Store.NICK_MAX))
+            inputType = InputType.TYPE_CLASS_TEXT
+            imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI
+        }
+        val box = FrameLayout(this).apply { setPadding(dp(20), dp(8), dp(20), 0); addView(input) }
+        val dlg = AlertDialog.Builder(this)
+            .setTitle("Ganti nama karakter")
+            .setMessage(if (Session.isGuest) "Mode tamu: nama hanya berlaku sampai game ditutup."
+                        else "Nama baru langsung tersimpan. Level, item, dan progres tidak berubah.")
+            .setView(box)
+            .setPositiveButton("SIMPAN", null)
+            .setNegativeButton("BATAL", null)
+            .create()
+        dlg.setOnShowListener {
+            dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val err = Store.validateNick(input.text.toString())
+                if (err != null) { input.error = err; return@setOnClickListener }
+                applyNick(input.text.toString().trim())
+                dlg.dismiss()
+            }
+        }
+        dlg.show()
+    }
+
+    private fun applyNick(nick: String) {
+        gameView.profile.nick = nick           // dipakai label di atas karakter
+        tvPlayerNick.text = nick
+        charAvatar.invalidate()
+        saveProfileNow()
+        pushCloud(force = true)
+        toast("Nama karakter: $nick")
     }
 
     // ===================== Audio Settings Dialog =====================
@@ -630,6 +689,42 @@ class MainActivity : AppCompatActivity(), GameView.Listener {
         findViewById<View>(R.id.btnMap).visibility = if (inArena) View.GONE else View.VISIBLE
     }
 
+    // ===================== Dunia baru & ending =====================
+    private var worldOfferShown = false
+
+    override fun onWorldChanged(needsUpgrade: Boolean) {
+        findViewById<View>(R.id.btnNewWorldKeep).visibility =
+            if (needsUpgrade && gameView.state == GameState.PAUSE) View.VISIBLE else View.GONE
+        // Tawarkan sekali per sesi saat dunia lama dimuat
+        if (needsUpgrade && !worldOfferShown) { worldOfferShown = true; confirmNewWorldKeepProgress() }
+    }
+
+    /** Dunia lama tanpa arena boss: buat dunia baru, progres (level, stage, tas, koin) tetap. */
+    private fun confirmNewWorldKeepProgress() {
+        AlertDialog.Builder(this)
+            .setTitle("Dunia baru tersedia")
+            .setMessage("Duniamu dibuat sebelum pembaruan, jadi belum punya 4 area, arena boss, dan portal pulang.\n\n" +
+                "Buat dunia baru (2,4x lebih luas)? Level, EXP, stage, isi tas, dan koin TETAP. " +
+                "Bangunan & galian di dunia lama akan hilang.")
+            .setPositiveButton("BUAT DUNIA BARU") { _, _ ->
+                gameView.regenerateWorldKeepProgress()
+                gameView.resumeGame()
+                toast("Dunia baru dibuat. Buka PETA untuk melihat lokasi boss.")
+            }
+            .setNegativeButton("NANTI", null)
+            .show()
+    }
+
+    override fun onEnding() {
+        // Simpan status TAMAT di profil (akun), lalu tampilkan layar kemenangan; setelah itu main bebas
+        gameView.profile.finished = true
+        saveProfileNow()
+        gameView.saveNow()
+        pushCloud(force = true)
+        startActivity(Intent(this, EndingActivity::class.java)
+            .putExtra(EndingActivity.EXTRA_LEVEL, gameView.progressSnapshot.firstOrNull() ?: 1))
+    }
+
     override fun onProgressMessages(messages: List<String>) {
         bannerQueue.addAll(messages)
         if (!bannerShowing) showNextBanner()
@@ -670,8 +765,11 @@ class MainActivity : AppCompatActivity(), GameView.Listener {
         tvSub.text = when {
             state == GameState.GAME_OVER -> "Kamu dikalahkan monster."
             Session.isGuest -> "Mode TAMU: progres TIDAK tersimpan"
+            gameView.profile.finished -> "★ TAMAT ★  ${gameView.profile.nick} sudah pulang. Mode bebas: progres tetap tersimpan."
             else -> "Halo, ${Session.profile?.nick}! Progres tersimpan otomatis."
         }
+        findViewById<View>(R.id.btnNewWorldKeep).visibility =
+            if (state == GameState.PAUSE && gameView.needsWorldUpgrade) View.VISIBLE else View.GONE
         val saveExists = gameView.saveFile?.exists() == true
         btnNew.visibility = if (state == GameState.MENU && saveExists) View.VISIBLE else View.GONE
         btnChar.visibility = if (state == GameState.MENU || state == GameState.PAUSE) View.VISIBLE else View.GONE

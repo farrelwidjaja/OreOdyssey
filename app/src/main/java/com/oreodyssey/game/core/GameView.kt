@@ -5,9 +5,11 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.Shader
 import android.os.Handler
 import android.os.Looper
 import android.util.AttributeSet
@@ -27,6 +29,7 @@ import com.oreodyssey.game.entities.Player
 import com.oreodyssey.game.audio.SoundManager
 import com.oreodyssey.game.quest.ArenaEvent
 import com.oreodyssey.game.quest.ArenaRun
+import com.oreodyssey.game.quest.Bosses
 import com.oreodyssey.game.quest.Progress
 import com.oreodyssey.game.quest.ProgressHud
 import com.oreodyssey.game.ui.CharacterRenderer
@@ -38,6 +41,8 @@ import com.oreodyssey.game.world.Chunk
 import com.oreodyssey.game.world.TILE_SIZE
 import com.oreodyssey.game.world.Tiles
 import com.oreodyssey.game.world.WorldMap
+import com.oreodyssey.game.world.Zone
+import com.oreodyssey.game.world.Zones
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.DataInputStream
@@ -75,6 +80,10 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
         fun onArenaChanged(canEnter: Boolean, inArena: Boolean) {}
         /** Autosave lokal selesai ditulis ([important] = setelah misi/stage/level/crafting). */
         fun onAutoSaved(important: Boolean) {}
+        /** Komandan Alien kalah & portal terbuka: tampilkan ending (layar kemenangan). */
+        fun onEnding() {}
+        /** Dunia tambang dimuat/dibuat ulang; [needsUpgrade] = dunia lama tanpa arena boss. */
+        fun onWorldChanged(needsUpgrade: Boolean) {}
     }
 
     companion object {
@@ -93,7 +102,7 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
         private const val MINI_W = 60               // minimap menampilkan 60 x 36 tile
         private const val MINI_H = 36
         private const val FOG = 0xFF05060A.toInt()
-        private const val SAVE_VERSION = 3          // v2 = + progres cerita, v3 = + seed dunia
+        private const val SAVE_VERSION = 4          // v2 = + progres cerita, v3 = + seed dunia, v4 = + layout dunia (zona & arena boss)
         private const val ARENA_W = 80              // ukuran arena stage (tile)
         private const val ARENA_H = 40
         private const val ARENA_SPAWN_TX = ARENA_W / 2   // pemain masuk di tengah arena (tidak tertutup HUD)
@@ -139,7 +148,10 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
 
     val currentBiome: String get() = synchronized(lock) {
         val ptx = (player.centerX / TILE_SIZE).toInt().coerceIn(0, world.width - 1)
-        if (inArena) "Arena Alien (Stage)" else when (world.biome[ptx]) {
+        val depth = (player.centerY / TILE_SIZE).toInt() - world.surfaceY(ptx)
+        if (inArena) "Arena Alien (Stage)"
+        else if (depth >= Zones.STONE_DEPTH) Zones.at(depth).title       // area bawah tanah
+        else when (world.biome[ptx]) {
             Biome.DESERT -> "Gurun Pasir (Desert)"
             Biome.TUNDRA -> "Tundra Salju (Tundra)"
             Biome.FOREST -> "Hutan Hijau (Forest)"
@@ -167,10 +179,14 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
     // ─────────────────────────────────────────────────────────────────────
 
     // Dunia tambang (disimpan) dan arena stage (tidak disimpan). `world` = dunia yang sedang aktif.
-    private val miningWorld = WorldMap()
+    // Dunia tambang bisa berganti ukuran: save lama (720 x 200) tetap dimuat dengan ukuran aslinya.
+    private var miningWorld = WorldMap()
     private val arenaWorld = WorldMap(ARENA_W, ARENA_H)
     private var world = miningWorld
     private val arenaRun = ArenaRun()
+    private val bossDirector = BossDirector()
+    private var endingTimer = 0f               // > 0 = hitung mundur ke layar ending setelah Komandan kalah
+    private var pendingSummons = 0             // drone bantuan Komandan (dimunculkan setelah loop monster)
     private var returnX = 0f                   // posisi pemain di dunia tambang saat masuk arena
     private var returnY = 0f
     val inArena: Boolean get() = world === arenaWorld
@@ -211,8 +227,15 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
     private val taps = ConcurrentLinkedQueue<SpritePool.TapPoint>()
 
     // Peta: 1 piksel bitmap = 1 tile. Diperbarui per tile, bukan digambar ulang tiap frame.
-    private val mapBmp: Bitmap = Bitmap.createBitmap(world.width, world.height, Bitmap.Config.ARGB_8888)
-    private val mapPixels = IntArray(world.width * world.height)
+    // Seluruh dunia terlihat (tanpa kabut); ukuran mengikuti dunia tambang aktif.
+    private var mapBmp: Bitmap = Bitmap.createBitmap(miningWorld.width, miningWorld.height, Bitmap.Config.ARGB_8888)
+    private var mapPixels = IntArray(miningWorld.width * miningWorld.height)
+    private val mapBgPaint = Paint()
+    private var mapBgH = -1                    // tinggi layar saat gradien latar peta dibuat
+    private val bossBarPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE; textAlign = Paint.Align.CENTER; setShadowLayer(4f, 0f, 0f, Color.BLACK)
+    }
+    private val markerPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val mapPaint = Paint().apply { isFilterBitmap = false; isAntiAlias = false }
     private val srcRect = Rect()
     private val dstRect = RectF()
@@ -270,8 +293,11 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
             val f = saveFile
             if (loadSave && f != null && f.exists()) loaded = loadFrom(f)
             if (!loaded) newWorld()
-            else { monsters.clear(); clearArrows(); clearTaps(); rebuildMap() }
+            else { monsters.clear(); clearArrows(); clearTaps(); bossDirector.reset(); rebuildMap() }
             reveal()
+            if (needsWorldUpgradeLocked()) systemMsg(
+                "[SISTEM] Dunia ini dibuat sebelum pembaruan: belum ada area & arena boss. " +
+                    "Buka MENU (pause) > DUNIA BARU (PROGRES TETAP).")
             started = true
             state = GameState.PLAYING
             val ptx = (player.centerX / TILE_SIZE).toInt()
@@ -279,7 +305,53 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
             SoundManager.updateBgmForDepth((pty - world.surfaceY(ptx)).coerceAtLeast(0))
         }
         notifyState(); notifyHud(); notifyInv()
-        notifyProgress(listOf(synchronized(lock) { progress.currentMessage() }))
+        val msgs = synchronized(lock) { ArrayList<String>().apply { add(progress.currentMessage()); addAll(pendingMsgs); pendingMsgs.clear() } }
+        notifyProgress(msgs)
+        notifyWorld()
+    }
+
+    // ===================== Dunia lama -> dunia baru =====================
+    /** Dunia tambang lama (save sebelum v4) tidak punya area & arena boss. */
+    val needsWorldUpgrade: Boolean get() = synchronized(lock) { needsWorldUpgradeLocked() }
+    private fun needsWorldUpgradeLocked() = started && !miningWorld.hasBossSites
+
+    private fun notifyWorld() {
+        val up = needsWorldUpgrade
+        main.post { listener?.onWorldChanged(up) }
+    }
+
+    /**
+     * Buat dunia tambang baru (ukuran & area baru, dengan arena boss) TANPA menghapus progres:
+     * level, EXP, stage/misi, boss yang sudah kalah, isi tas, dan koin tetap.
+     */
+    fun regenerateWorldKeepProgress() {
+        synchronized(lock) {
+            if (inArena) exitArena()
+            arenaRun.stop()
+            ensureMiningWorld(WorldMap.DEFAULT_WIDTH, WorldMap.DEFAULT_HEIGHT)
+            world = miningWorld
+            world.generate(System.nanoTime())
+            monsters.clear(); clearArrows(); clearTaps(); bossDirector.reset()
+            player.respawn(world)
+            invuln = 1.5f
+            rebuildMap(); reveal()
+            autoSave.markImportant()
+            systemMsg("[SISTEM] Dunia baru terbentuk: 4 area, 4 penjaga alien, dan portal pulang di dasar dunia. Buka PETA (M).")
+            flushProgress()
+        }
+        notifyHud(); notifyWorld()
+    }
+
+    /** Ganti dunia tambang (dan bitmap peta) bila ukurannya berbeda. Dipanggil di dalam lock. */
+    private fun ensureMiningWorld(w: Int, h: Int) {
+        if (miningWorld.width == w && miningWorld.height == h) return
+        val wasActive = world === miningWorld
+        miningWorld = WorldMap(w, h)
+        if (wasActive) world = miningWorld
+        val old = mapBmp
+        mapBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        mapPixels = IntArray(w * h)
+        if (!old.isRecycled) old.recycle()
     }
 
     // ===================== Arena stage =====================
@@ -502,6 +574,9 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
     // ===================== Dunia, peta, save =====================
     private fun newWorld() {
         arenaRun.stop()
+        bossDirector.reset()
+        endingTimer = 0f
+        ensureMiningWorld(WorldMap.DEFAULT_WIDTH, WorldMap.DEFAULT_HEIGHT)
         world = miningWorld
         world.generate(System.nanoTime())
         inventory.clear()
@@ -541,25 +616,30 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
         Tiles.CRYSTAL -> 0xFFAB47BC.toInt()
         Tiles.MOSS_STONE -> 0xFF4E7D53.toInt()
         Tiles.MUSHROOM -> 0xFFE53935.toInt()
+        Tiles.PORTAL -> 0xFF00E5FF.toInt()
+        Tiles.CHEST -> 0xFFFFB300.toInt()
         else -> FOG
     }
 
     private fun rebuildMap() {
         val mw = miningWorld
         val w = mw.width
-        for (x in 0 until w) for (y in 0 until mw.height)
-            mapPixels[y * w + x] = if (mw.explored[x][y].toInt() != 0) tileMapColor(mw.get(x, y), x, y) else FOG
+        // Peta memperlihatkan seluruh dunia (tanpa kabut hitam)
+        for (x in 0 until w) for (y in 0 until mw.height) mapPixels[y * w + x] = tileMapColor(mw.get(x, y), x, y)
         mapBmp.setPixels(mapPixels, 0, w, 0, 0, w, mw.height)
         lastRx = -1; lastRy = -1
     }
 
     private fun refreshPixel(x: Int, y: Int) {
         if (inArena) return                      // minimap = dunia tambang saja
-        if (x in 0 until world.width && y in 0 until world.height && world.explored[x][y].toInt() != 0)
+        if (x in 0 until world.width && y in 0 until world.height)
             mapBmp.setPixel(x, y, tileMapColor(world.get(x, y), x, y))
     }
 
-    /** Membuka kabut di sekitar pemain (elips 33 x 21 tile). Hanya dihitung saat pemain pindah tile. */
+    /**
+     * Menandai tile di sekitar pemain sebagai sudah dijelajahi (elips 33 x 21 tile; data ikut save).
+     * Peta sendiri sudah memperlihatkan seluruh dunia. Hanya dihitung saat pemain pindah tile.
+     */
     private fun reveal() {
         if (inArena) return
         val ptx = (player.centerX / TILE_SIZE).toInt()
@@ -570,10 +650,7 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
             if (dx * dx / 256f + dy * dy / 100f > 1f) continue
             val x = ptx + dx; val y = pty + dy
             if (x !in 0 until world.width || y !in 0 until world.height) continue
-            if (world.explored[x][y].toInt() == 0) {
-                world.explored[x][y] = 1
-                mapBmp.setPixel(x, y, tileMapColor(world.get(x, y), x, y))
-            }
+            if (world.explored[x][y].toInt() == 0) world.explored[x][y] = 1
         }
     }
 
@@ -586,7 +663,10 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
         val invIds: IntArray, val invCounts: IntArray, val invSelected: Int,
         val dayTime: Float,
         val progress: IntArray,
-        val seed: Long
+        val seed: Long,
+        val layout: Int,
+        val worldW: Int,
+        val worldH: Int
     )
 
     /** Ambil snapshot cepat di dalam lock (<0.5ms), lalu tulis ke disk di IO thread (non-blocking). */
@@ -608,7 +688,10 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
                 invSelected = inventory.selected,
                 dayTime = dayTime,
                 progress = progress.snapshot(),
-                seed = miningWorld.currentSeed
+                seed = miningWorld.currentSeed,
+                layout = miningWorld.layout,
+                worldW = miningWorld.width,
+                worldH = miningWorld.height
             ).also {
                 savedX = player.x; savedY = player.y
                 autoSave.markSaved()
@@ -620,9 +703,9 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
                 val tmp = File(f.parentFile, f.name + ".tmp")
                 DataOutputStream(BufferedOutputStream(GZIPOutputStream(FileOutputStream(tmp)))).use { out ->
                     out.writeInt(SAVE_VERSION)
-                    out.writeInt(miningWorld.width); out.writeInt(miningWorld.height)
-                    for (x in 0 until miningWorld.width) { out.write(snap.tilesCopy[x]); out.write(snap.exploredCopy[x]) }
-                    for (x in 0 until miningWorld.width) out.writeInt(snap.surfaceCopy[x])
+                    out.writeInt(snap.worldW); out.writeInt(snap.worldH)
+                    for (x in 0 until snap.worldW) { out.write(snap.tilesCopy[x]); out.write(snap.exploredCopy[x]) }
+                    for (x in 0 until snap.worldW) out.writeInt(snap.surfaceCopy[x])
                     out.writeFloat(snap.px); out.writeFloat(snap.py); out.writeInt(snap.health)
                     for (i in 0 until Inventory.SIZE) { out.writeInt(snap.invIds[i]); out.writeInt(snap.invCounts[i]) }
                     out.writeInt(snap.invSelected)
@@ -632,6 +715,8 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
                     for (v in snap.progress) out.writeInt(v)
                     // v3: seed dunia (bioma bawah tanah konsisten setelah load)
                     out.writeLong(snap.seed)
+                    // v4: versi tata letak dunia (1 = lama tanpa boss, 2 = berzona dengan arena boss)
+                    out.writeInt(snap.layout)
                 }
                 tmp.renameTo(f)
             } catch (_: Exception) {}
@@ -643,7 +728,12 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
         DataInputStream(BufferedInputStream(GZIPInputStream(FileInputStream(f)))).use { inp ->
             val version = inp.readInt()
             if (version !in 1..SAVE_VERSION) return@use false
-            if (!miningWorld.read(inp)) return@use false
+            // Ukuran dunia mengikuti save: dunia lama 720 x 200 tetap dimuat apa adanya
+            val w = inp.readInt(); val h = inp.readInt()
+            if (w !in 16..4096 || h !in 16..1024) return@use false
+            ensureMiningWorld(w, h)
+            world = miningWorld
+            miningWorld.readBody(inp)
             player.x = inp.readFloat(); player.y = inp.readFloat(); player.health = inp.readInt()
             player.vx = 0f; player.vy = 0f
             for (i in 0 until Inventory.SIZE) { inventory.ids[i] = inp.readInt(); inventory.counts[i] = inp.readInt() }
@@ -656,6 +746,9 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
                 progress.restore(IntArray(n) { inp.readInt() })
             } else progress.reset()
             miningWorld.restoreSeed(if (version >= 3) inp.readLong() else 0L)
+            // Save sebelum v4 = dunia lama (tanpa area & arena boss)
+            miningWorld.restoreLayout(if (version >= 4) inp.readInt() else WorldMap.LAYOUT_OLD)
+            endingTimer = 0f
             applyLevelStats(healOnLevelUp = false)
             invuln = 1f
             true
@@ -711,11 +804,26 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
         val currentDepth = (pty - world.surfaceY(ptx)).coerceAtLeast(0)
         SoundManager.updateBgmForDepth(if (inArena) ARENA_BGM_DEPTH else currentDepth)
 
+        // Boss area: muncul saat pemain masuk arena boss yang belum kalah (dunia tambang saja)
+        if (!inArena) when (bossDirector.update(dt, world, player, monsters, progress.bossMask)) {
+            BossEvent.NONE -> {}
+            BossEvent.SPAWNED -> {
+                val def = Bosses.get(bossDirector.lastSite?.boss ?: 0)
+                systemMsg(if (def.index == Bosses.FINAL)
+                    "[SISTEM] ${def.title} (Lv ${def.level}) berdiri di depan portal. Ini pertarungan terakhir!"
+                    else "[SISTEM] ${def.title} (Lv ${def.level}) menghadang di ${def.zone.title}!")
+            }
+            BossEvent.SEALED -> systemMsg("[SISTEM] Portal pulang tersegel. Kalahkan keempat penjaga area dulu " +
+                "(${Bosses.areaBossesDefeated(progress.bossMask)}/4).")
+        }
+
         // Monster
         for (i in monsters.indices) {
             val m = monsters[i]
             m.update(dt, world, player)
-            if (m.overlaps(player)) hurtPlayer(m.type.dmg)
+            if (m.overlaps(player) && hurtPlayer(m.dmg)) m.onHitPlayer()
+            if (m.slamLanded) bossSlam(m)
+            if (m.summonNow) { m.summonNow = false; pendingSummons += 2 }
             // Zombie terbakar jika terkena matahari di permukaan
             if (m.type == MonsterType.ZOMBIE && light > 0.75f &&
                 m.centerY < (world.surfaceY((m.centerX / TILE_SIZE).toInt()) + 1) * TILE_SIZE) {
@@ -723,6 +831,8 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
                 if (m.burn >= 1f) { val b = m.burn.toInt(); m.hp -= b; m.burn -= b }
             }
         }
+
+        if (pendingSummons > 0) summonDrones()
 
         // Panah: gravitasi ringan, berhenti jika kena blok atau monster
         for (i in arrows.indices.reversed()) {
@@ -734,7 +844,7 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
             if (!dead) for (m in monsters) {
                 if (m.containsPoint(a.x, a.y, 4f)) {
                     m.hurt(a.damage, if (a.vx > 0f) 1 else -1)
-                    SpritePool.emitDamage(m.centerX, m.y - 12f, if (a.magic) "-${Items.STAFF_DAMAGE}" else "-${Arrow.ARROW_DAMAGE}",
+                    SpritePool.emitDamage(m.centerX, m.y - 12f, "-${a.damage}",
                         if (a.magic) 0xFFE1BEE7.toInt() else 0xFF80D8FF.toInt())
                     if (a.magic) SpritePool.emitDust(a.x, a.y, 0xFFCE93D8.toInt(), 6)
                     dead = true; break
@@ -763,12 +873,15 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
                     MonsterType.GOLEM -> 0xFF9E9E9E.toInt()
                     MonsterType.ALIEN_SCOUT -> 0xFF7CB342.toInt()
                     MonsterType.DRONE -> 0xFF00E5FF.toInt()
+                    else -> Bosses.get(m.type.boss).color
                 }
-                SpritePool.emitDust(m.centerX, m.centerY, deathColor, 10)
-                LootTable.dropRewards(m, inventory) { earned ->
+                SpritePool.emitDust(m.centerX, m.centerY, deathColor, if (m.type.isBoss) 40 else 10)
+                LootTable.dropRewards(m, inventory,
+                    onFull = { id -> systemMsg("Tas penuh! ${Items.info(id).name} tidak bisa diambil.") }) { earned ->
                     profile.coins += earned
                     notifyHud()
                 }
+                if (m.type.isBoss) onBossKilled(m)
                 collectProgress(progress.onKill(m.type))
                 monsters.removeAt(i)
                 killed = true
@@ -819,6 +932,12 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
             main.post { listener?.onAutoSaved(important) }
         }
 
+        // Ending: beri waktu pesan "portal terbuka" tampil dulu
+        if (endingTimer > 0f) {
+            endingTimer -= dt
+            if (endingTimer <= 0f) main.post { listener?.onEnding() }
+        }
+
         if (player.health <= 0) {
             if (inArena) { failArena(); flushProgress() }
             else { player.health = 0; setState(GameState.GAME_OVER); notifyHud() }
@@ -853,8 +972,69 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
                     else -> MonsterType.BAT
                 }
             }
-            monsters.add(Monster(type, tx * TILE_SIZE + 4f, (ty + 1) * TILE_SIZE - type.h - 1f))
+            // Monster di Gua Kristal / Zona Inti lebih kuat (pengali area, lihat world/Zones)
+            val m = Monster(type, tx * TILE_SIZE + 4f, (ty + 1) * TILE_SIZE - type.h - 1f)
+            m.applyPower(Zones.at(ty - world.surfaceY(tx)).monsterMult)
+            monsters.add(m)
             return
+        }
+    }
+
+    // ===================== Alat uji (hanya dipanggil di build debug) =====================
+    /** Pindahkan pemain ke tepi arena boss pertama yang belum kalah. */
+    fun debugTeleportToNextBoss() {
+        synchronized(lock) {
+            if (inArena) return
+            val s = miningWorld.bossSites.firstOrNull { !Bosses.isDefeated(progress.bossMask, it.boss) } ?: return
+            val tx = s.left + 1
+            player.x = tx * TILE_SIZE + (TILE_SIZE - player.width) / 2f
+            player.y = s.floorY * TILE_SIZE - player.height - 1f
+            player.vx = 0f; player.vy = 0f
+            invuln = 1f
+        }
+    }
+
+    /** Kalahkan boss yang sedang bertarung (HP jadi 0; hadiah & ending berjalan seperti biasa). */
+    fun debugDefeatActiveBoss() { synchronized(lock) { bossDirector.active?.hp = 0 } }
+
+    // ===================== Boss =====================
+    /** Boss mendarat dari lompatan hantam: gelombang kejut melukai pemain yang berdiri di dekatnya. */
+    private fun bossSlam(m: Monster) {
+        m.slamLanded = false
+        val footY = m.y + m.height
+        for (k in -3..3) SpritePool.emitDust(m.centerX + k * TILE_SIZE, footY - 6f, 0xFFBCAAA4.toInt(), 3)
+        SoundManager.play(SoundManager.SFX_MINE)
+        if (player.onGround && abs(player.centerX - m.centerX) < TILE_SIZE * 5f &&
+            abs(player.y + player.height - footY) < TILE_SIZE * 1.5f) hurtPlayer(m.dmg * 3 / 5)
+    }
+
+    /** Komandan fase 2 memanggil drone bantuan (kekuatan Zona Inti). Dipanggil di luar iterasi monster. */
+    private fun summonDrones() {
+        val boss = bossDirector.active
+        val cx = boss?.centerX ?: player.centerX
+        val cy = (boss?.y ?: player.y) - TILE_SIZE * 2f
+        repeat(pendingSummons) { k ->
+            val d = Monster(MonsterType.DRONE, cx + (if (k % 2 == 0) -3 else 3) * TILE_SIZE, cy)
+            d.applyPower(Zone.CORE.monsterMult)
+            monsters.add(d)
+        }
+        pendingSummons = 0
+        systemMsg("Komandan memanggil drone bantuan!")
+    }
+
+    /** Boss kalah: tandai, beri EXP/misi; Komandan = portal terbuka -> ending. Di dalam lock. */
+    private fun onBossKilled(m: Monster) {
+        val def = Bosses.get(m.type.boss)
+        systemMsg("[SISTEM] ${def.title} dikalahkan!")
+        collectProgress(progress.onBossDefeated(def.index))
+        autoSave.markImportant()
+        if (def.index == Bosses.FINAL) {
+            // Drone sisa ikut lenyap; portal pulang terbuka
+            monsters.removeAll { it.type.isAlien }
+            systemMsg("[SISTEM] Segel portal hancur. Portal pulang TERBUKA...")
+            endingTimer = 3.5f
+        } else if (Bosses.finalUnlocked(progress.bossMask) && !progress.finished) {
+            systemMsg("[SISTEM] Keempat penjaga tumbang. Komandan Alien menunggu di portal, dasar dunia.")
         }
     }
 
@@ -885,8 +1065,9 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
     private fun armorBonus(): Int =
         Items.info(bestArmor(Items.SLOT_HELM)).armorHp + Items.info(bestArmor(Items.SLOT_CHEST)).armorHp
 
-    private fun hurtPlayer(dmg: Int) {
-        if (invuln > 0f) return
+    /** @return true bila pemain benar-benar terluka (tidak sedang kebal). */
+    private fun hurtPlayer(dmg: Int): Boolean {
+        if (invuln > 0f) return false
         invuln = 0.8f
         val red = Items.info(bestShield()).shield
         val finalDmg = max(1, dmg * (100 - red) / 100)
@@ -895,6 +1076,7 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
         player.onGround = false
         SpritePool.emitDamage(player.centerX, player.y - 12f, "-$finalDmg", 0xFFFF1744.toInt())
         SoundManager.play(SoundManager.SFX_HURT)
+        return true
     }
 
     private fun shoot(wx: Float, wy: Float) {
@@ -903,7 +1085,8 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
         val sy = player.y + 30f
         val dx = wx - player.centerX; val dy = wy - sy
         val d = max(1f, hypot(dx, dy))
-        arrows.add(Arrow.obtain(player.centerX, sy, dx / d * ARROW_SPEED, dy / d * ARROW_SPEED))
+        arrows.add(Arrow.obtain(player.centerX, sy, dx / d * ARROW_SPEED, dy / d * ARROW_SPEED,
+            Progress.scaleDamage(Arrow.ARROW_DAMAGE, progress.level)))
         player.facing = if (dx >= 0f) 1 else -1
         bowCd = 0.4f
         SoundManager.play(SoundManager.SFX_ARROW)
@@ -912,7 +1095,8 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
 
     /** Pukulan jarak dekat ke [m] (dipakai tap monster & tombol SERANG). */
     private fun meleeHit(m: Monster, weaponDamage: Int) {
-        val dmg = if (weaponDamage > 0) weaponDamage else FIST_DAMAGE
+        // Damage naik mengikuti level pemain (lihat Progress.attackPercent)
+        val dmg = Progress.scaleDamage(if (weaponDamage > 0) weaponDamage else FIST_DAMAGE, progress.level)
         m.hurt(dmg, if (m.centerX > player.centerX) 1 else -1)
         SpritePool.emitDamage(m.centerX, m.y - 12f, "-$dmg", 0xFFFFD54F.toInt())
         attackCd = MELEE_COOLDOWN
@@ -953,7 +1137,7 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
         val dx = wx - player.centerX; val dy = wy - sy
         val d = max(1f, hypot(dx, dy))
         arrows.add(Arrow.obtain(player.centerX, sy, dx / d * STAFF_SPEED, dy / d * STAFF_SPEED,
-            Items.STAFF_DAMAGE, magic = true, life = STAFF_LIFE))
+            Progress.scaleDamage(Items.STAFF_DAMAGE, progress.level), magic = true, life = STAFF_LIFE))
         player.facing = if (dx >= 0f) 1 else -1
         staffCd = Items.STAFF_COOLDOWN
         SoundManager.play(SoundManager.SFX_ARROW)
@@ -1001,7 +1185,7 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
             if (tx !in 0 until world.width || ty !in 0 until world.height) continue
             val cur = world.get(tx, ty)
             if (cur != Tiles.AIR) {
-                if (ty == world.height - 1) continue
+                if (ty == world.height - 1 || cur == Tiles.PORTAL) continue   // dasar dunia & portal tidak bisa ditambang
                 val drop = when (cur) {
                     Tiles.GRASS -> Tiles.DIRT
                     Tiles.LEAVES -> if (chance(0.08f)) Items.APPLE else 0
@@ -1168,6 +1352,32 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
         }
 
         if (inArena) mmRect.setEmpty() else drawMiniMap(canvas)   // minimap hanya untuk dunia tambang
+        drawBossBar(canvas, vw)
+    }
+
+    /** Bar HP boss besar di atas layar selama pertarungan boss. */
+    private fun drawBossBar(c: Canvas, vw: Int) {
+        val b = bossDirector.active ?: return
+        if (b.hp <= 0) return
+        val def = Bosses.get(b.type.boss)
+        val d = density
+        // Di celah atas antara minimap (kiri) dan tombol TAS/PETA/MENU (kanan, ~300dp), di atas pesan SISTEM.
+        // Layar terlalu sempit: jatuh ke atas hotbar.
+        val gapL = (if (mmRect.isEmpty) 0f else mmRect.right) + 20f * d
+        val gapR = vw - 310f * d
+        val bh = 12f * d
+        val bw: Float; val left: Float; val top: Float
+        if (gapR - gapL >= 240f * d) {
+            bw = min(gapR - gapL, 460f * d); left = (gapL + gapR - bw) / 2f; top = 34f * d
+        } else {
+            bw = min(vw * 0.40f, 460f * d); left = (vw - bw) / 2f; top = c.height - 86f * d
+        }
+        bossBarPaint.textSize = 15f * d
+        c.drawText(def.barLabel, left + bw / 2f, top - 8f * d, bossBarPaint)
+        rect(c, 0xCC000000, left - 3f, top - 3f, bw + 6f, bh + 6f)
+        rect(c, 0xFF4A0000, left, top, bw, bh)
+        rectI(c, def.color, left, top, bw * (b.hp.toFloat() / b.maxHp).coerceIn(0f, 1f), bh)
+        if (b.phase2) rect(c, 0x55FF1744, left, top, bw, bh)
     }
 
     private fun drawMiniMap(c: Canvas) {
@@ -1197,29 +1407,115 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
 
     private fun drawFullMap(c: Canvas, vw: Int, vh: Int) {
         val d = density
-        c.drawColor(0xFF0B0E14.toInt())
-        val s0 = min((vw - 40f * d) / world.width, (vh - 40f * d) / world.height)   // skala agar muat layar
+        // Latar: gradien biru malam -> ungu (bukan hitam polos) + bintang tipis
+        if (mapBgH != vh) {
+            mapBgH = vh
+            mapBgPaint.shader = LinearGradient(0f, 0f, 0f, vh.toFloat(), 0xFF1B2A4A.toInt(), 0xFF2D1838.toInt(), Shader.TileMode.CLAMP)
+        }
+        c.drawRect(0f, 0f, vw.toFloat(), vh.toFloat(), mapBgPaint)
+        paint.color = 0x55FFFFFF
+        var si = 0
+        while (si < stars.size) { c.drawRect(stars[si] * vw, stars[si + 1] * vh, stars[si] * vw + 2f, stars[si + 1] * vh + 2f, paint); si += 2 }
+
+        val mw = miningWorld
+        val s0 = min((vw - 40f * d) / mw.width, (vh - 56f * d) / mw.height)   // skala agar muat layar
         val scale = s0 * mapZoom
         mapScale = scale
-        val ptx = player.centerX / TILE_SIZE
-        val pty = player.centerY / TILE_SIZE
+        val ptx = if (inArena) returnX / TILE_SIZE else player.centerX / TILE_SIZE
+        val pty = if (inArena) returnY / TILE_SIZE else player.centerY / TILE_SIZE
         // Zoom 1x = seluruh dunia. Zoom lebih besar = berpusat di pemain (+ geser).
-        val cx = if (mapZoom == 1) world.width / 2f else (ptx + panX).coerceIn(0f, world.width.toFloat())
-        val cy = if (mapZoom == 1) world.height / 2f else (pty + panY).coerceIn(0f, world.height.toFloat())
+        val cx = if (mapZoom == 1) mw.width / 2f else (ptx + panX).coerceIn(0f, mw.width.toFloat())
+        val cy = if (mapZoom == 1) mw.height / 2f else (pty + panY).coerceIn(0f, mw.height.toFloat())
         val left = vw / 2f - cx * scale
         val top = vh / 2f - cy * scale
-        dstRect.set(left, top, left + world.width * scale, top + world.height * scale)
+        dstRect.set(left, top, left + mw.width * scale, top + mw.height * scale)
+        paint.color = 0xFF0E1424.toInt()
+        c.drawRect(dstRect.left - 4f, dstRect.top - 4f, dstRect.right + 4f, dstRect.bottom + 4f, paint)
         c.drawBitmap(mapBmp, null, dstRect, mapPaint)
         c.drawRect(dstRect, borderPaint)
 
+        textPaint.textSize = 12f * d
+        if (mw.hasBossSites) {
+            // Batas & nama area (garis putus-putus di kedalaman awal tiap area)
+            for (z in Zones.list()) {
+                val zy = top + (WorldMap.BASE_SURFACE + z.startDepth) * scale
+                if (z != Zone.SURFACE) {
+                    paint.color = 0x66FFFFFF
+                    var dx = max(left, 0f)
+                    val endX = min(left + mw.width * scale, vw.toFloat())
+                    while (dx < endX) { c.drawRect(dx, zy, dx + 10f * d, zy + 1.5f * d, paint); dx += 18f * d }
+                }
+                textPaint.color = z.mapColor
+                c.drawText(z.title, max(left, 0f) + 6f * d, (if (z == Zone.SURFACE) top + 14f * d else zy + 14f * d), textPaint)
+            }
+            // Penanda boss: ikon kepala alien + nama + level; yang sudah kalah dicentang & pudar
+            val mask = progress.bossMask
+            val sites = mw.bossSites
+            for (i in sites.indices) {
+                val st = sites[i]
+                val def = Bosses.get(st.boss)
+                val done = Bosses.isDefeated(mask, st.boss)
+                val locked = st.boss == Bosses.FINAL && !Bosses.finalUnlocked(mask)
+                val bx = left + (st.cx + 0.5f) * scale
+                val by = top + (st.floorY - st.h / 2f) * scale
+                drawBossMarker(c, bx, by, def.color, done, locked)
+                val sub = when { done -> "✓ dikalahkan"; locked -> "tersegel (kalahkan 4 penjaga)"; else -> def.zone.title }
+                val lx = bx + 13f * d
+                // Label di atas penanda bila dekat tepi bawah peta; latar gelap agar terbaca di atas tile
+                val ly = if (by > dstRect.bottom - 30f * d) by - 26f * d else by
+                val lw = max(textPaint.measureText(def.mapLabel), textPaint.measureText(sub))
+                paint.color = 0xB0000000.toInt()
+                c.drawRoundRect(lx - 4f * d, ly - 15f * d, lx + lw + 4f * d, ly + 16f * d, 4f * d, 4f * d, paint)
+                textPaint.color = if (done) 0x99FFFFFF.toInt() else Color.WHITE
+                c.drawText(def.mapLabel, lx, ly - 2f * d, textPaint)
+                textPaint.color = when { done -> 0xFF69F0AE.toInt(); locked -> 0xFFFFB74D.toInt(); else -> def.color }
+                c.drawText(sub, lx, ly + 12f * d, textPaint)
+            }
+        } else {
+            textPaint.color = 0xFFFFB74D.toInt()
+            c.drawText("Dunia lama: belum ada area & arena boss. MENU (pause) > DUNIA BARU (PROGRES TETAP)",
+                left + 8f * d, top + 16f * d, textPaint)
+        }
+
         // Penanda pemain berkedip
+        val px = left + ptx * scale; val py = top + pty * scale
+        paint.color = Color.WHITE
+        c.drawCircle(px, py, max(7f * d, scale * 2f), paint)
         paint.color = if ((System.currentTimeMillis() / 400) % 2L == 0L) 0xFFFF3B30.toInt() else 0xFFFFEB3B.toInt()
-        c.drawCircle(left + ptx * scale, top + pty * scale, max(5f * d, scale * 1.6f), paint)
+        c.drawCircle(px, py, max(5f * d, scale * 1.6f), paint)
+        textPaint.color = Color.WHITE
+        c.drawText(profile.nick, px + 9f * d, py - 8f * d, textPaint)
 
         textPaint.textSize = 14f * d
-        val depth = (pty - world.surfaceY(ptx.toInt())).toInt()
-        c.drawText("Posisi X:${ptx.toInt()} Y:${pty.toInt()}  |  Kedalaman: ${max(0, depth)}  |  Zoom ${mapZoom}x" +
+        textPaint.color = Color.WHITE
+        val depth = (pty - mw.surfaceY(ptx.toInt())).toInt()
+        c.drawText("Posisi X:${ptx.toInt()} Y:${pty.toInt()}  |  Kedalaman: ${max(0, depth)} (${Zones.at(depth).title})  |  Zoom ${mapZoom}x" +
                 (if (mapZoom > 1) "  |  geser layar untuk menggeser peta" else ""), 16f * d, vh - 14f * d, textPaint)
+    }
+
+    /** Ikon boss di peta: kepala alien (lingkaran + mata). Kalah = pudar + centang, tersegel = gembok. */
+    private fun drawBossMarker(c: Canvas, x: Float, y: Float, color: Int, done: Boolean, locked: Boolean) {
+        val d = density
+        val r = 9f * d
+        markerPaint.color = Color.BLACK
+        markerPaint.alpha = if (done) 110 else 255
+        c.drawCircle(x, y, r + 2f * d, markerPaint)
+        markerPaint.color = color
+        markerPaint.alpha = if (done) 110 else 255
+        c.drawCircle(x, y, r, markerPaint)
+        markerPaint.color = Color.BLACK
+        markerPaint.alpha = if (done) 110 else 255
+        c.drawRect(x - 5f * d, y - 2f * d, x - 1.5f * d, y + 2f * d, markerPaint)
+        c.drawRect(x + 1.5f * d, y - 2f * d, x + 5f * d, y + 2f * d, markerPaint)
+        if (done) {
+            markerPaint.color = 0xFF69F0AE.toInt()
+            markerPaint.strokeWidth = 3f * d
+            c.drawLine(x - 6f * d, y, x - 1f * d, y + 5f * d, markerPaint)
+            c.drawLine(x - 1f * d, y + 5f * d, x + 8f * d, y - 6f * d, markerPaint)
+        } else if (locked) {
+            markerPaint.color = 0xFFFFB74D.toInt()
+            c.drawRect(x + 4f * d, y + 3f * d, x + 12f * d, y + 10f * d, markerPaint)
+        }
     }
 
     // Tekstur tile: pakai sprite sheet jika tersedia, fallback ke rect primitif
@@ -1313,6 +1609,15 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
                 rect(c, 0xFF2E7D32, l + 6f + a, tp + 6f + b, 18f, 12f)
                 rect(c, 0xFF388E3C, l + 32f - a, tp + 32f - b, 16f, 12f)
             }
+            Tiles.PORTAL -> {
+                // Portal pulang: redup & bergaris saat tersegel, terang berdenyut setelah Komandan kalah
+                val open = progress.finished
+                val pulse = ((System.currentTimeMillis() / 120L + tx + ty) % 6L).toFloat()
+                rect(c, if (open) 0xFF004D60 else 0xFF1A1030, l, tp, s, s)
+                rect(c, if (open) 0xFF00E5FF else 0xFF5E35B1, l + 8f, tp + pulse * 4f, s - 16f, 18f)
+                rect(c, if (open) 0xFFE0F7FA else 0xFF9575CD, l + 20f, tp + 30f - pulse * 2f, s - 40f, 10f)
+                if (!open) rect(c, 0xAA000000, l, tp + 28f, s, 6f)
+            }
         }
     }
 
@@ -1329,6 +1634,7 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
     private fun drawMonster(c: Canvas, m: Monster) {
         val x = m.x; val y = m.y; val w = m.width
         val f = m.facing
+        if (m.type.isBoss) { drawBoss(c, m); return }
         when (m.type) {
             MonsterType.ALIEN_SCOUT -> {
                 rect(c, 0xFF455A64, x + 6f, y + 26f, w - 12f, 34f)                      // zirah
@@ -1397,18 +1703,88 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
                 rect(c, 0xFF37474F, x + 6f, y + 62f, 16f, 30f)
                 rect(c, 0xFF37474F, x + w - 22f, y + 62f, 16f, 30f)
             }
+            else -> {}
         }
-        if (m.hp < m.type.hp) {
+        // Monster area dalam (lebih kuat) diberi aura tipis
+        if (m.maxHp > m.type.hp) rect(c, 0x33FF5722, x - 2f, y - 2f, w + 4f, m.height + 4f)
+        if (m.hp < m.maxHp) {
             val barW = w
             val barH = 5f
             val barX = x
             val barY = y - 10f
             rect(c, 0xFF000000, barX - 1f, barY - 1f, barW + 2f, barH + 2f)
             rect(c, 0xFF550000, barX, barY, barW, barH)
-            val pct = (m.hp.toFloat() / m.type.hp).coerceIn(0f, 1f)
+            val pct = (m.hp.toFloat() / m.maxHp).coerceIn(0f, 1f)
             val hpColor = if (pct > 0.4f) 0xFF4CAF50 else 0xFFE53935
             rect(c, hpColor, barX, barY, barW * pct, barH)
         }
+    }
+
+    /** Gambar 5 boss alien (gaya kotak piksel). Ancang-ancang serangan = tubuh berkedip putih. */
+    private fun drawBoss(c: Canvas, m: Monster) {
+        val x = m.x; val y = m.y; val w = m.width; val h = m.height
+        val f = m.facing
+        val front = if (f > 0) x + w else x            // sisi depan
+        when (m.type) {
+            MonsterType.BOSS_ZORGATH -> {               // alien buas berotot, zirah kawah, cakar
+                rect(c, 0xFF33691E, x + 14f, y + 78f, 18f, 26f); rect(c, 0xFF33691E, x + w - 32f, y + 78f, 18f, 26f)
+                rect(c, 0xFF558B2F, x + 4f, y + 30f, w - 8f, 50f)
+                rect(c, 0xFF37474F, x + 10f, y + 40f, w - 20f, 22f)
+                rect(c, 0xFF7CB342, x + 12f, y, w - 24f, 32f)
+                rect(c, 0xFFFFEB3B, if (f > 0) x + w - 30f else x + 16f, y + 10f, 14f, 8f)
+                rect(c, 0xFF7CB342, if (f > 0) x + w - 4f else x - 18f, y + 44f, 22f, 12f)
+                for (k in 0..2) rect(c, 0xFFEEEEEE, if (f > 0) x + w + 14f else x - 22f, y + 42f + k * 6f, 8f, 3f)
+                rect(c, 0xFF8BC34A, x + 18f, y - 8f, 6f, 10f); rect(c, 0xFF8BC34A, x + w - 24f, y - 8f, 6f, 10f)
+            }
+            MonsterType.BOSS_KRELL -> {                 // alien penggali berlapis baja dengan lengan bor
+                rect(c, 0xFF455A64, x + 10f, y + 72f, 22f, 24f); rect(c, 0xFF455A64, x + w - 32f, y + 72f, 22f, 24f)
+                rect(c, 0xFF78909C, x + 2f, y + 24f, w - 4f, 50f)
+                for (k in 0..3) rect(c, 0xFF546E7A, x + 2f, y + 30f + k * 12f, w - 4f, 3f)
+                rect(c, 0xFF607D8B, x + 16f, y, w - 32f, 28f)
+                rect(c, 0xFFFF6F00, if (f > 0) x + w - 34f else x + 18f, y + 10f, 16f, 6f)
+                val bx = if (f > 0) x + w - 4f else x - 40f
+                rect(c, 0xFF9E9E9E, bx, y + 40f, 44f, 18f)
+                rect(c, 0xFFBDBDBD, if (f > 0) bx + 44f else bx - 14f, y + 44f, 14f, 10f)
+                rect(c, 0xFF616161, bx + ((m.flap * 120f) % 36f), y + 40f, 4f, 18f)
+            }
+            MonsterType.BOSS_VYREX -> {                 // ratu kristal bersayap
+                val flap = sin(m.flap * 10f) * 10f
+                rect(c, 0x99CE93D8, x - 22f, y + 8f + flap, 34f, 26f); rect(c, 0x99CE93D8, x + w - 12f, y + 8f - flap, 34f, 26f)
+                rect(c, 0xFF6A1B9A, x + 14f, y + 18f, w - 28f, h - 18f)
+                rect(c, 0xFFBA68C8, x + 22f, y + 24f, w - 44f, 18f)
+                rect(c, 0xFF8E24AA, x + 24f, y, w - 48f, 22f)
+                rect(c, 0xFF00E5FF, if (f > 0) x + w - 40f else x + 30f, y + 8f, 10f, 6f)
+                for (k in 0..2) rect(c, 0xFFE1BEE7, x + 28f + k * 12f, y - 10f + (k % 2) * 4f, 6f, 12f)   // mahkota
+            }
+            MonsterType.BOSS_MAGMOR -> {                // titan batu lava
+                rect(c, 0xFF3E2723, x + 10f, y + 88f, 28f, 32f); rect(c, 0xFF3E2723, x + w - 38f, y + 88f, 28f, 32f)
+                rect(c, 0xFF4E342E, x, y + 30f, w, 60f)
+                rect(c, 0xFFFF6D00, x + 14f, y + 44f, w - 50f, 4f); rect(c, 0xFFFF9100, x + 40f, y + 60f, 4f, 24f)
+                rect(c, 0xFFFF3D00, x + 20f, y + 74f, 30f, 4f)
+                rect(c, 0xFF5D4037, x + 20f, y, w - 40f, 34f)
+                rect(c, 0xFFFFEA00, if (f > 0) x + w - 40f else x + 26f, y + 12f, 14f, 8f)
+                rect(c, 0xFF4E342E, if (f > 0) x + w - 6f else x - 24f, y + 36f, 30f, 40f)
+            }
+            MonsterType.BOSS_COMMANDER -> {             // komandan berzirah hitam, jubah merah, pedang energi
+                rect(c, 0xFFB71C1C, if (f > 0) x - 10f else x + w - 8f, y + 30f, 18f, 70f)      // jubah
+                rect(c, 0xFF212121, x + 12f, y + 84f, 18f, 32f); rect(c, 0xFF212121, x + w - 30f, y + 84f, 18f, 32f)
+                rect(c, 0xFF263238, x + 4f, y + 30f, w - 8f, 56f)
+                rect(c, 0xFFFFD600, x + 4f, y + 30f, w - 8f, 4f); rect(c, 0xFFFFD600, x + w / 2f - 3f, y + 34f, 6f, 50f)
+                rect(c, 0xFF37474F, x + 12f, y, w - 24f, 32f)
+                rect(c, 0xFFFF1744, if (f > 0) x + w - 32f else x + 14f, y + 12f, 18f, 6f)        // visor
+                rect(c, 0xFF455A64, x + 20f, y - 10f, w - 40f, 10f)
+                rect(c, 0xFF616161, front - (if (f > 0) 0f else 10f), y + 48f, 10f, 10f)
+                rect(c, if (m.phase2) 0xFFFF1744 else 0xFF00E5FF, if (f > 0) front + 8f else front - 58f, y + 50f, 50f, 6f)
+            }
+            else -> {}
+        }
+        if (m.telegraph > 0f && ((m.telegraph * 20f).toInt() % 2 == 0)) rect(c, 0x88FFFFFF, x, y, w, h)
+        // Nama + level di atas boss
+        val def = Bosses.get(m.type.boss)
+        namePaint.textSize = 13f * density
+        namePaint.color = def.color
+        c.drawText(def.mapLabel, m.centerX, y - 18f, namePaint)
+        namePaint.color = Color.WHITE
     }
 
     private fun drawPlayer(c: Canvas) {
@@ -1463,7 +1839,7 @@ class GameView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
         }
 
         namePaint.textSize = 14f * density
-        c.drawText(profile.nick, player.centerX, py - 14f, namePaint)
+        c.drawText(profile.nick, player.centerX, py - 14f - CharacterRenderer.headroom(profile), namePaint)   // naik bila topi tinggi
     }
 
     // ===================== Input sentuh (UI thread) =====================
